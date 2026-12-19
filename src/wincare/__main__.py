@@ -1,6 +1,6 @@
 """Executable entry point used by the Windows application bundle."""
 
-from wincare.app import main
+from wincare.web_server import run_web_app
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run_web_app()

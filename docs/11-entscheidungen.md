@@ -18,5 +18,5 @@ WinGet CLI-Tabellen sind nicht stabil maschinenlesbar. Evaluation Microsoft.WinG
 ## ADR-006: Keine Nutzungsheuristik ohne belastbare Daten (gewählt)
 "Ungenutzt" darf nicht aus bloßer Existenz/Installationsdatum abgeleitet werden.
 
-## ADR-007: Tkinter/ttk statt PySide6 (gewählt)
-WinCare ist Windows-only und benötigt keine komplexen, plattformübergreifenden Widgets. Tkinter/ttk ist Teil der Python-Standardbibliothek, reduziert externe Runtime-Abhängigkeiten und liefert native Windows-Steuerelemente. Die portable EXE wird nach der Migration im Windows-CI gemessen; PySide6/Qt wird nicht mehr gebündelt.
+## ADR-007: Lokale Web-UI statt nativer Python-Widgets (gewählt)
+Die Anwendung benötigt eine bessere, automatisierbar testbare UI. Standard-HTML/CSS/JavaScript ermöglicht Browser- und Playwright-Tests, ohne ein UI-Framework zur Laufzeit zu installieren. Ein gebündelter Python-HTTP-Server bindet ausschließlich an Loopback; Doppelklick startet ihn und öffnet den Standardbrowser. Es werden keine externen Web-Ressourcen geladen. Aktionen sind durch ein zufälliges lokales Sitzungstoken geschützt.

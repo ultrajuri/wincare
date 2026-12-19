@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .domain import InstalledApplication, Observation, ScanSource
@@ -15,22 +16,42 @@ class CommandResult:
     error: str
 
 
+PACKAGE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
+
+
+def _run_winget(args: Sequence[str], timeout: int = 30) -> CommandResult:
+    """Run WinGet without shell parsing or a visible Windows console."""
+    binary = shutil.which("winget") if os.name == "nt" else None
+    if not binary:
+        return CommandResult(1, "", "WinGet wurde nicht gefunden.")
+    startupinfo = None
+    creationflags = 0
+    if os.name == "nt" and hasattr(subprocess, "STARTUPINFO"):
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+    if os.name == "nt":
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(
+            [binary, *args], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=timeout, check=False, shell=False,
+            startupinfo=startupinfo, creationflags=creationflags,
+        )
+        return CommandResult(result.returncode, result.stdout.strip(), result.stderr.strip())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return CommandResult(1, "", f"WinGet-Aufruf fehlgeschlagen: {exc}")
+
+
+def validate_package_id(package_id: str) -> bool:
+    return bool(PACKAGE_ID_PATTERN.fullmatch(package_id))
+
+
 def check_winget() -> CommandResult:
     """Check availability without modifying installed applications."""
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Diagnose ist nur unter Windows verfügbar.")
-    binary = shutil.which("winget")
-    if not binary:
-        return CommandResult(1, "", "winget wurde im PATH nicht gefunden.")
-    try:
-        result = subprocess.run(
-            [binary, "--version"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=20, check=False,
-            shell=False,
-        )
-        return CommandResult(result.returncode, result.stdout.strip(), result.stderr.strip())
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return CommandResult(1, "", f"WinGet-Diagnose fehlgeschlagen: {exc}")
+    return _run_winget(["--version"], timeout=20)
 
 
 def parse_winget_list(output: str) -> list[InstalledApplication]:
@@ -120,19 +141,164 @@ def list_winget(timeout: int = 30) -> tuple[CommandResult, list[InstalledApplica
     """Read installed WinGet applications; never mutates the system."""
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Inventar ist nur unter Windows verfügbar."), []
-    binary = shutil.which("winget")
-    if not binary:
-        return CommandResult(1, "", "winget wurde im PATH nicht gefunden."), []
-    try:
-        result = subprocess.run(
-            [binary, "list", "--accept-source-agreements", "--disable-interactivity"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, check=False, shell=False,
-        )
-        output = result.stdout.strip()
-        return (
-            CommandResult(result.returncode, output, result.stderr.strip()),
-            parse_winget_list(output),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return CommandResult(1, "", f"WinGet-Inventar fehlgeschlagen: {exc}"), []
+    result = _run_winget(
+        ["list", "--accept-source-agreements", "--disable-interactivity"], timeout
+    )
+    return result, parse_winget_list(result.output) if result.exit_code == 0 else []
+
+
+def parse_winget_upgrades(output: str) -> list[InstalledApplication]:
+    lines = output.replace("\r\n", "\n").splitlines()
+    header_index = next(
+        (
+            i for i, line in enumerate(lines)
+            if "name" in line.lower() and "id" in line.lower()
+            and "version" in line.lower() and "available" in line.lower()
+        ),
+        -1,
+    )
+    if header_index < 0:
+        return []
+
+    header = lines[header_index]
+    columns = []
+    for label, canonical in (
+        ("Name", "name"), ("Id", "id"), ("Version", "version"),
+        ("Available", "available"), ("Source", "source"),
+    ):
+        match = re.search(re.escape(label), header, re.IGNORECASE)
+        if match:
+            columns.append((canonical, match.start()))
+    columns.sort(key=lambda col: col[1])
+
+    upgrades = []
+    for line in lines[header_index + 1:]:
+        if not line.strip() or set(line.strip()) <= {"-", " ", "═", "="}:
+            continue
+        cells = {}
+        for i, (name, start) in enumerate(columns):
+            end = columns[i + 1][1] if i + 1 < len(columns) else len(line)
+            cells[name] = line[start:end].strip()
+        parts = [part.strip() for part in re.split(r"\s{2,}", line.strip()) if part.strip()]
+        if len(parts) >= 4 and len(cells.get("name", "")) >= (
+            columns[1][1] - columns[0][1]
+        ):
+            cells = dict(zip(("name", "id", "version", "available", "source"), parts))
+        if not cells.get("id") or not validate_package_id(cells["id"]):
+            continue
+        upgrades.append(InstalledApplication(
+            display_name=cells.get("name", "Unbekannt"),
+            installed_version=cells.get("version") or None,
+            available_version=cells.get("available") or None,
+            source=ScanSource.WINGET if cells.get("source") else ScanSource.NONE,
+            package_id=cells["id"],
+            uncertainty="Update von WinGet gemeldet",
+            observations=[Observation(
+                source=ScanSource.WINGET,
+                package_id=cells["id"],
+                source_name=cells.get("source") or None,
+            )],
+        ))
+    return upgrades
+
+
+def list_upgrades(timeout: int = 60) -> tuple[CommandResult, list[InstalledApplication]]:
+    if os.name != "nt":
+        return CommandResult(1, "", "Update-Prüfung ist nur unter Windows verfügbar."), []
+    result = _run_winget(
+        ["upgrade", "--accept-source-agreements", "--disable-interactivity"], timeout
+    )
+    return result, parse_winget_upgrades(result.output) if result.exit_code == 0 else []
+
+
+def parse_winget_search(output: str) -> list[dict[str, str]]:
+    lines = output.replace("\r\n", "\n").splitlines()
+    header_index = next(
+        (
+            index for index, line in enumerate(lines)
+            if "name" in line.lower() and "id" in line.lower() and "version" in line.lower()
+        ),
+        -1,
+    )
+    if header_index < 0:
+        return []
+    header = lines[header_index]
+    labels = (("Name", "name"), ("Id", "id"), ("Version", "version"), ("Match", "match"), ("Source", "source"))
+    columns = []
+    for label, key in labels:
+        match = re.search(rf"\b{re.escape(label)}\b", header, re.IGNORECASE)
+        if match:
+            columns.append((key, match.start()))
+    columns.sort(key=lambda col: col[1])
+    results = []
+    for line in lines[header_index + 1:]:
+        if not line.strip() or set(line.strip()) <= {"-", " ", "═", "="}:
+            continue
+        cells = {}
+        for index, (key, start) in enumerate(columns):
+            end = columns[index + 1][1] if index + 1 < len(columns) else len(line)
+            cells[key] = line[start:end].strip()
+        if not validate_package_id(cells.get("id", "")):
+            continue
+        results.append({
+            "name": cells.get("name", "Unbekannt"),
+            "package_id": cells["id"],
+            "version": cells.get("version", ""),
+            "match": cells.get("match", "Unbekannt"),
+            "source": cells.get("source", ""),
+        })
+    return results
+
+
+def search_packages(query: str, timeout: int = 45) -> tuple[CommandResult, list[dict[str, str]]]:
+    if os.name != "nt":
+        return CommandResult(1, "", "WinGet-Katalogsuche ist nur unter Windows verfügbar."), []
+    query = query.strip()
+    if not query or len(query) > 160:
+        return CommandResult(1, "", "Suchtext muss 1 bis 160 Zeichen lang sein."), []
+    result = _run_winget(
+        [
+            "search", "--query", query, "--source", "winget",
+            "--accept-source-agreements", "--disable-interactivity",
+        ],
+        timeout,
+    )
+    return result, parse_winget_search(result.output) if result.exit_code == 0 else []
+
+
+def list_pins(timeout: int = 30) -> tuple[CommandResult, set[str]]:
+    if os.name != "nt":
+        return CommandResult(1, "", "WinGet-Pins sind nur unter Windows verfügbar."), set()
+    result = _run_winget(["pin", "list", "--disable-interactivity"], timeout)
+    if result.exit_code != 0:
+        return result, set()
+    package_ids = set()
+    for line in result.output.splitlines():
+        match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]{0,255})\s{2,}", line)
+        if match and match.group(1).casefold() not in {"id", "package"}:
+            package_ids.add(match.group(1).casefold())
+    return result, package_ids
+
+
+def run_package_action(
+    action: str, package_id: str, timeout: int = 1800,
+) -> CommandResult:
+    if os.name != "nt":
+        return CommandResult(1, "", "Paketaktionen sind nur unter Windows verfügbar.")
+    if not validate_package_id(package_id):
+        return CommandResult(1, "", "Ungültige WinGet-Paketkennung.")
+    common = [
+        "--id", package_id, "--exact", "--disable-interactivity",
+        "--accept-source-agreements", "--accept-package-agreements",
+    ]
+    if action == "upgrade":
+        args = ["upgrade", *common, "--silent"]
+    elif action == "uninstall":
+        args = ["uninstall", *common]
+    elif action == "pin":
+        args = ["pin", "add", "--id", package_id, "--exact"]
+    elif action == "unpin":
+        args = ["pin", "remove", "--id", package_id, "--exact"]
+    else:
+        return CommandResult(1, "", "Unbekannte Aktion.")
+    return _run_winget(args, timeout)

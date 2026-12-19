@@ -1,7 +1,13 @@
 from unittest.mock import patch
 
 from wincare.domain import ScanSource, applications_to_csv
-from wincare.winget import CommandResult, check_winget, list_winget, parse_winget_list
+from wincare.winget import (
+    CommandResult,
+    check_winget,
+    list_winget,
+    parse_winget_list,
+    run_package_action,
+)
 
 
 def test_result_fields():
@@ -95,3 +101,27 @@ Beispiel-App                Hersteller.X   2.4.1         winget
     assert apps[0].display_name == "Beispiel-App"
     assert apps[0].package_id == "Hersteller.X"
     assert apps[0].source == ScanSource.WINGET
+
+
+def test_mutating_command_uses_validated_args_without_console_window():
+    class Fake:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    with (
+        patch("wincare.winget.os.name", "nt"),
+        patch("wincare.winget.shutil.which", return_value="winget.exe"),
+        patch("wincare.winget.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
+        patch("wincare.winget.subprocess.run", return_value=Fake()) as run,
+    ):
+        result = run_package_action("upgrade", "Example.App")
+
+    assert result.exit_code == 0
+    assert run.call_args.args[0] == [
+        "winget.exe", "upgrade", "--id", "Example.App", "--exact",
+        "--disable-interactivity", "--accept-source-agreements",
+        "--accept-package-agreements", "--silent",
+    ]
+    assert run.call_args.kwargs["shell"] is False
+    assert run.call_args.kwargs["creationflags"] == 0x08000000

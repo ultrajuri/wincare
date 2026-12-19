@@ -36,16 +36,14 @@ jobs:
       - name: Build standalone application
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name WinCare --paths src src/wincare/__main__.py
-
-      - name: Package download
-        run: Compress-Archive -Path dist/WinCare.exe -DestinationPath dist/WinCare-windows-x64.zip
+          --name WinCare --paths src --add-data "src/wincare/web;wincare/web"
+          src/wincare/__main__.py
 
       - name: Upload downloadable build
         uses: actions/upload-artifact@v4
         with:
           name: WinCare-windows-x64
-          path: dist/WinCare-windows-x64.zip
+          path: dist/WinCare.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -65,4 +63,4 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/WinCare-windows-x64.zip --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" dist/WinCare.exe --verify-tag --generate-notes --title "$GITHUB_REF_NAME"

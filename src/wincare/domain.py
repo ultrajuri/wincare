@@ -30,6 +30,8 @@ class InstalledApplication:
     available_version: str | None = None
     uncertainty: str = "Unbekannt"
     observations: list[Observation] = field(default_factory=list)
+    confirmed_match: bool = False
+    match_confidence: str | None = None
 
 
 def applications_to_csv(applications: list[InstalledApplication]) -> str:
@@ -46,7 +48,9 @@ def applications_to_csv(applications: list[InstalledApplication]) -> str:
             app.installed_version or "unbekannt",
             app.available_version or "unbekannt",
             app.source.value,
-            "WinGet-Zuordnung" if app.source == ScanSource.WINGET else "keine WinGet-Zuordnung",
+            "WinGet-Zuordnung" if app.source == ScanSource.WINGET else (
+                "manuell bestätigt" if app.confirmed_match else "keine WinGet-Zuordnung"
+            ),
             app.package_id or "",
             app.uncertainty,
         ])

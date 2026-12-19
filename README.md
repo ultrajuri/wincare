@@ -11,18 +11,18 @@ python -m pip install -e ".[dev]"
 wincare
 ```
 
-Voraussetzungen für den Quellcode-Start: Windows 10/11, Python 3.11+ und WinGet. Die UI verwendet Tkinter/ttk aus der Python-Standardbibliothek. Die Pipeline erstellt eine portable Windows-x64-Anwendung, die keine separate Python-Installation benötigt.
+Voraussetzungen für den Quellcode-Start: Windows 10/11, Python 3.11+ und WinGet. Die UI ist eine lokale Web-App ohne zusätzliche Web-Framework-Abhängigkeiten; zum Start wird ein installierter Browser benötigt. Die Pipeline erstellt eine portable Windows-x64-Anwendung, die keine separate Python-Installation benötigt.
 
 ## Windows-Anwendung herunterladen
 
-Die GitHub-Actions-Pipeline testet und baut `WinCare.exe` für Windows x64. Nach einem Push oder Pull Request kann das ZIP im erfolgreichen Lauf unter **Actions → Windows application → Artifacts** heruntergeladen werden (30 Tage verfügbar). Für eine dauerhafte Version erstelle und pushe einen Versions-Tag, zum Beispiel:
+Die GitHub-Actions-Pipeline testet und baut `WinCare.exe` für Windows x64. Nach einem Push oder Pull Request kann die EXE im erfolgreichen Lauf unter **Actions → Windows application → Artifacts** heruntergeladen werden (GitHub liefert Actions-Artefakte technisch als ZIP-Download; darin liegt direkt die EXE, kein zusätzlich gezipptes Archiv). Für eine dauerhafte Version erstelle und pushe einen Versions-Tag, zum Beispiel:
 
 ```powershell
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Nach erfolgreichem Build liegt `WinCare-windows-x64.zip` als Asset im GitHub Release des Tags. ZIP entpacken und `WinCare.exe` starten. Die App benötigt weiterhin WinGet für den Inventar-Scan. Der erste Start kann durch Windows SmartScreen bestätigt werden müssen, da die Datei nicht signiert ist.
+Nach erfolgreichem Build liegt `WinCare.exe` direkt als Asset im GitHub Release des Tags. Doppelklick startet den lokalen Webserver und öffnet WinCare im Standardbrowser. Die App benötigt weiterhin WinGet für den Inventar-Scan. Der erste Start kann durch Windows SmartScreen bestätigt werden müssen, da die Datei nicht signiert ist.
 
 ```powershell
 python -m pytest
