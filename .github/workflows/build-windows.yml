@@ -36,8 +36,7 @@ jobs:
       - name: Build standalone application
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name WinCare --paths src --collect-all PySide6 --collect-all shiboken6
-          src/wincare/__main__.py
+          --name WinCare --paths src src/wincare/__main__.py
 
       - name: Package download
         run: Compress-Archive -Path dist/WinCare.exe -DestinationPath dist/WinCare-windows-x64.zip
