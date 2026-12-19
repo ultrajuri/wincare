@@ -1,6 +1,6 @@
 # WinCare
 
-Lokaler, sicherheitsorientierter Windows-Softwaremanager auf Basis von WinGet. **Status: Entwicklungs-Starter v0.1, nur lesender Prototyp.** Keine Update-/Deinstallationsaktionen implementiert.
+Lokaler, sicherheitsorientierter Windows-Softwaremanager auf Basis von WinGet. **Status: v0.1, lesendes Inventar.** Keine Update-/Deinstallationsaktionen implementiert.
 
 ## Schnellstart (Windows, PowerShell)
 
@@ -11,7 +11,18 @@ python -m pip install -e ".[dev]"
 wincare
 ```
 
-Voraussetzungen: Windows 10/11, Python 3.11+, `winget --version` funktioniert. Die erste GUI zeigt den WinGet-Status und einen sicheren Diagnose-Scan; noch **kein vollständiges Softwareinventar**. Unter Linux sind nur Tests und Codeprüfung vorgesehen.
+Voraussetzungen für den Quellcode-Start: Windows 10/11, Python 3.11+ und WinGet. Die Pipeline erstellt eine portable Windows-x64-Anwendung, die keine separate Python-Installation benötigt.
+
+## Windows-Anwendung herunterladen
+
+Die GitHub-Actions-Pipeline testet und baut `WinCare.exe` für Windows x64. Nach einem Push oder Pull Request kann das ZIP im erfolgreichen Lauf unter **Actions → Windows application → Artifacts** heruntergeladen werden (30 Tage verfügbar). Für eine dauerhafte Version erstelle und pushe einen Versions-Tag, zum Beispiel:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Nach erfolgreichem Build liegt `WinCare-windows-x64.zip` als Asset im GitHub Release des Tags. ZIP entpacken und `WinCare.exe` starten. Die App benötigt weiterhin WinGet für den Inventar-Scan. Der erste Start kann durch Windows SmartScreen bestätigt werden müssen, da die Datei nicht signiert ist.
 
 ```powershell
 python -m pytest
