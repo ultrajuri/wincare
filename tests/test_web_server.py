@@ -1,4 +1,5 @@
 import json
+import threading
 import urllib.error
 import urllib.request
 
@@ -7,7 +8,8 @@ from wincare.web_server import create_server
 
 
 def test_local_web_api_requires_token_and_serves_ui():
-    server = create_server(WinCareManager())
+    manager = WinCareManager()
+    server = create_server(manager)
     try:
         url = f"http://127.0.0.1:{server.server_port}"
         server_thread = __import__("threading").Thread(target=server.serve_forever, daemon=True)
@@ -33,6 +35,21 @@ def test_local_web_api_requires_token_and_serves_ui():
         )
         with urllib.request.urlopen(request) as response:
             assert json.loads(response.read())["applications"] == []
+
+        manager.tasks["running"] = {"id": "running", "state": "running"}
+        manager.cancel_events["running"] = threading.Event()
+        cancel_request = urllib.request.Request(
+            f"{url}/api/cancel",
+            data=json.dumps({"task_id": "running"}).encode(),
+            headers={
+                "X-Wincare-Token": server.wincare_token,
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(cancel_request) as response:
+            assert response.status == 202
+        assert manager.tasks["running"]["state"] == "cancelling"
     finally:
         server.shutdown()
         server.server_close()

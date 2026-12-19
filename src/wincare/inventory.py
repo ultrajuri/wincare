@@ -1,5 +1,6 @@
 """Read-only inventory orchestration."""
 
+import threading
 from dataclasses import replace
 
 from .adapters.windows_registry import scan_registry
@@ -39,7 +40,10 @@ def app_id(app: InstalledApplication) -> str:
     return "\0".join(parts)
 
 
-def scan_inventory(timeout: int = 30) -> tuple[CommandResult, list[InstalledApplication]]:
-    result, winget_apps = list_winget(timeout)
+def scan_inventory(
+    timeout: int = 30,
+    cancel_event: threading.Event | None = None,
+) -> tuple[CommandResult, list[InstalledApplication]]:
+    result, winget_apps = list_winget(timeout, cancel_event)
     registry_apps = scan_registry()
     return result, merge_inventory(winget_apps, registry_apps)

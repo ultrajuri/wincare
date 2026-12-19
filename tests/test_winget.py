@@ -10,6 +10,32 @@ from wincare.winget import (
 )
 
 
+class FakeProcess:
+    def __init__(self, output):
+        self.returncode = None
+        self.output = output
+        self.terminated = False
+        self.stdout = None
+        self.stderr = None
+
+    def communicate(self, timeout=None):
+        self.returncode = 0
+        return self.output, ""
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
 def test_result_fields():
     assert CommandResult(0, "v1", "").output == "v1"
 
@@ -20,11 +46,9 @@ def test_missing_binary():
 
 
 def test_version_call_is_read_only():
-    class Fake:
-        returncode = 0
-        stdout = "v1.0\n"
-        stderr = ""
-    with patch("wincare.winget.os.name", "nt"), patch("wincare.winget.shutil.which", return_value="winget.exe"), patch("wincare.winget.subprocess.run", return_value=Fake()) as run:
+    with patch("wincare.winget.os.name", "nt"), patch(
+        "wincare.winget.shutil.which", return_value="winget.exe"
+    ), patch("wincare.winget.subprocess.Popen", return_value=FakeProcess("v1.0\n")) as run:
         assert check_winget().output == "v1.0"
         assert run.call_args.args[0] == ["winget.exe", "--version"]
         assert run.call_args.kwargs["shell"] is False
@@ -50,14 +74,12 @@ def test_parse_empty_winget_output():
 
 
 def test_list_call_uses_argument_list_and_no_mutating_command():
-    class Fake:
-        returncode = 0
-        stdout = "Name Id Version Source\n"
-        stderr = ""
-
     with patch("wincare.winget.os.name", "nt"), patch(
         "wincare.winget.shutil.which", return_value="winget.exe"
-    ), patch("wincare.winget.subprocess.run", return_value=Fake()) as run:
+    ), patch(
+        "wincare.winget.subprocess.Popen",
+        return_value=FakeProcess("Name Id Version Source\n"),
+    ) as run:
         result, apps = list_winget()
         assert result.exit_code == 0
         assert apps == []
@@ -104,16 +126,11 @@ Beispiel-App                Hersteller.X   2.4.1         winget
 
 
 def test_mutating_command_uses_validated_args_without_console_window():
-    class Fake:
-        returncode = 0
-        stdout = "ok"
-        stderr = ""
-
     with (
         patch("wincare.winget.os.name", "nt"),
         patch("wincare.winget.shutil.which", return_value="winget.exe"),
         patch("wincare.winget.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
-        patch("wincare.winget.subprocess.run", return_value=Fake()) as run,
+        patch("wincare.winget.subprocess.Popen", return_value=FakeProcess("ok")) as run,
     ):
         result = run_package_action("upgrade", "Example.App")
 
@@ -125,3 +142,22 @@ def test_mutating_command_uses_validated_args_without_console_window():
     ]
     assert run.call_args.kwargs["shell"] is False
     assert run.call_args.kwargs["creationflags"] == 0x08000000
+
+
+def test_cancelled_process_is_terminated():
+    process = FakeProcess("")
+
+    class CancelEvent:
+        checks = 0
+
+        def is_set(self):
+            self.checks += 1
+            return self.checks > 1
+
+    with patch("wincare.winget.os.name", "nt"), patch(
+        "wincare.winget.shutil.which", return_value="winget.exe"
+    ), patch("wincare.winget.subprocess.Popen", return_value=process):
+        result = run_package_action("upgrade", "Example.App", cancel_event=CancelEvent())
+
+    assert result.exit_code == -2
+    assert process.terminated

@@ -64,14 +64,18 @@ function renderState(data) {
   renderUpdates();
   renderUnmanaged();
   renderCleanup();
-  const running = state.tasks.find(t => t.state === "running");
+  const running = state.tasks.find(t => ["running", "cancelling"].includes(t.state));
   setBusy(Boolean(running));
+  $("status-cancel").classList.toggle("hidden", !running || running.state === "cancelling");
+  $("status-cancel").disabled = running?.state === "cancelling";
   if (running) {
-    status(`${running.kind === "scan" ? "Inventar-Scan" : running.kind === "updates" ? "Update-Prüfung" : "Aktion"} läuft …`);
+    status(running.state === "cancelling"
+      ? "Abbruch wird angefordert …"
+      : `${running.kind === "scan" ? "Inventar-Scan" : running.kind === "updates" ? "Update-Prüfung" : "Aktion"} läuft …`);
     window.setTimeout(pollState, 700);
   } else {
     const finished = [...state.tasks].reverse().find(task =>
-      ["complete", "partial", "failed"].includes(task.state) &&
+      ["complete", "partial", "failed", "cancelled"].includes(task.state) &&
       ["running", "submitted"].includes(previousTaskStates[task.id])
     );
     if (finished) {
@@ -98,6 +102,23 @@ async function startTask(path, body = {}) {
     state.taskStates[response.task_id] = "submitted";
     await pollState();
   } catch (error) { setBusy(false); status(error.message, true); }
+}
+async function cancelTask() {
+  const task = state.tasks.find(item => item.state === "running");
+  if (!task) return;
+  $("status-cancel").disabled = true;
+  try {
+    await api("/api/cancel", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({task_id:task.id})
+    });
+    status("Abbruch angefordert. Bereits gestartete Installer können trotzdem weiterlaufen.");
+    await pollState();
+  } catch (error) {
+    $("status-cancel").disabled = false;
+    status(error.message, true);
+  }
 }
 function renderApps() {
   if (!$("apps-body")) return;
@@ -250,6 +271,7 @@ $("check-updates").addEventListener("click", () => startTask("/api/updates"));
 $("apps-search").addEventListener("input", renderApps);
 $("apps-source").addEventListener("change", renderApps);
 $("status-dismiss").addEventListener("click", () => $("status-banner").classList.add("hidden"));
+$("status-cancel").addEventListener("click", cancelTask);
 $("select-all-updates").addEventListener("change", event => {
   document.querySelectorAll(".update-check:not(:disabled)").forEach(box => box.checked = event.target.checked);
   updateSelection();

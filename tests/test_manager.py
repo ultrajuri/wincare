@@ -1,3 +1,5 @@
+import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -106,6 +108,28 @@ def test_scan_task_finishes_and_updates_state():
     assert state["applications"][0]["name"] == "Example"
     assert state["last_scan"].startswith("2026")
     assert state["tasks"][0]["state"] == "complete"
+
+
+def test_running_task_can_be_cancelled():
+    manager = WinCareManager()
+    started = threading.Event()
+
+    def blocked_scan(cancel_event):
+        started.set()
+        assert cancel_event.wait(timeout=2)
+        return CommandResult(-2, "", "Abbruch angefordert."), []
+
+    with patch("wincare.manager.scan_inventory", side_effect=blocked_scan):
+        task_id = manager.start_task("scan")
+        assert started.wait(timeout=2)
+        assert manager.cancel_task(task_id)
+        deadline = time.monotonic() + 2
+        while manager.tasks[task_id]["state"] not in {"cancelled", "failed"}:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+    assert manager.tasks[task_id]["state"] == "cancelled"
+    assert not manager.cancel_task(task_id)
 
 
 def test_manual_package_match_requires_search_candidate_and_persists(tmp_path, monkeypatch):

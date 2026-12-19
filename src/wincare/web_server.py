@@ -111,6 +111,13 @@ def create_server(manager: WinCareManager | None = None):
             except (json.JSONDecodeError, UnicodeDecodeError):
                 self._json(400, {"error": "Ungültiges JSON."})
                 return
+            if path == "/api/cancel":
+                task_id = payload.get("task_id") if isinstance(payload, dict) else None
+                if not isinstance(task_id, str) or not manager.cancel_task(task_id):
+                    self._json(409, {"error": "Keine abbrechbare Aufgabe gefunden."})
+                    return
+                self._json(202, {"ok": True})
+                return
             if path == "/api/scan":
                 kind = "scan"
             elif path == "/api/updates":

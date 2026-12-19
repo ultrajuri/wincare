@@ -3,6 +3,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -19,11 +21,33 @@ class CommandResult:
 PACKAGE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
 
 
-def _run_winget(args: Sequence[str], timeout: int = 30) -> CommandResult:
+def _stop_process(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    for stream in (process.stdout, process.stderr):
+        if stream:
+            stream.close()
+
+
+def _run_winget(
+    args: Sequence[str],
+    timeout: int = 30,
+    cancel_event: threading.Event | None = None,
+) -> CommandResult:
     """Run WinGet without shell parsing or a visible Windows console."""
     binary = shutil.which("winget") if os.name == "nt" else None
     if not binary:
         return CommandResult(1, "", "WinGet wurde nicht gefunden.")
+    if cancel_event and cancel_event.is_set():
+        return CommandResult(-2, "", "Abbruch angefordert.")
     startupinfo = None
     creationflags = 0
     if os.name == "nt" and hasattr(subprocess, "STARTUPINFO"):
@@ -33,13 +57,28 @@ def _run_winget(args: Sequence[str], timeout: int = 30) -> CommandResult:
     if os.name == "nt":
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        result = subprocess.run(
-            [binary, *args], capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout, check=False, shell=False,
+        process = subprocess.Popen(
+            [binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", shell=False,
             startupinfo=startupinfo, creationflags=creationflags,
         )
-        return CommandResult(result.returncode, result.stdout.strip(), result.stderr.strip())
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel_event and cancel_event.is_set():
+                _stop_process(process)
+                return CommandResult(-2, "", "WinGet-Prozess wurde abgebrochen.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _stop_process(process)
+                return CommandResult(
+                    1, "", f"WinGet-Aufruf nach {timeout} Sekunden abgebrochen."
+                )
+            try:
+                output, error = process.communicate(timeout=min(0.2, remaining))
+                return CommandResult(process.returncode, output.strip(), error.strip())
+            except subprocess.TimeoutExpired:
+                continue
+    except OSError as exc:
         return CommandResult(1, "", f"WinGet-Aufruf fehlgeschlagen: {exc}")
 
 
@@ -47,11 +86,11 @@ def validate_package_id(package_id: str) -> bool:
     return bool(PACKAGE_ID_PATTERN.fullmatch(package_id))
 
 
-def check_winget() -> CommandResult:
+def check_winget(cancel_event: threading.Event | None = None) -> CommandResult:
     """Check availability without modifying installed applications."""
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Diagnose ist nur unter Windows verfügbar.")
-    return _run_winget(["--version"], timeout=20)
+    return _run_winget(["--version"], timeout=20, cancel_event=cancel_event)
 
 
 def parse_winget_list(output: str) -> list[InstalledApplication]:
@@ -137,12 +176,17 @@ def parse_winget_list(output: str) -> list[InstalledApplication]:
     return applications
 
 
-def list_winget(timeout: int = 30) -> tuple[CommandResult, list[InstalledApplication]]:
+def list_winget(
+    timeout: int = 30,
+    cancel_event: threading.Event | None = None,
+) -> tuple[CommandResult, list[InstalledApplication]]:
     """Read installed WinGet applications; never mutates the system."""
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Inventar ist nur unter Windows verfügbar."), []
     result = _run_winget(
-        ["list", "--accept-source-agreements", "--disable-interactivity"], timeout
+        ["list", "--accept-source-agreements", "--disable-interactivity"],
+        timeout,
+        cancel_event,
     )
     return result, parse_winget_list(result.output) if result.exit_code == 0 else []
 
@@ -202,11 +246,16 @@ def parse_winget_upgrades(output: str) -> list[InstalledApplication]:
     return upgrades
 
 
-def list_upgrades(timeout: int = 60) -> tuple[CommandResult, list[InstalledApplication]]:
+def list_upgrades(
+    timeout: int = 60,
+    cancel_event: threading.Event | None = None,
+) -> tuple[CommandResult, list[InstalledApplication]]:
     if os.name != "nt":
         return CommandResult(1, "", "Update-Prüfung ist nur unter Windows verfügbar."), []
     result = _run_winget(
-        ["upgrade", "--accept-source-agreements", "--disable-interactivity"], timeout
+        ["upgrade", "--accept-source-agreements", "--disable-interactivity"],
+        timeout,
+        cancel_event,
     )
     return result, parse_winget_upgrades(result.output) if result.exit_code == 0 else []
 
@@ -250,7 +299,11 @@ def parse_winget_search(output: str) -> list[dict[str, str]]:
     return results
 
 
-def search_packages(query: str, timeout: int = 45) -> tuple[CommandResult, list[dict[str, str]]]:
+def search_packages(
+    query: str,
+    timeout: int = 45,
+    cancel_event: threading.Event | None = None,
+) -> tuple[CommandResult, list[dict[str, str]]]:
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Katalogsuche ist nur unter Windows verfügbar."), []
     query = query.strip()
@@ -262,14 +315,20 @@ def search_packages(query: str, timeout: int = 45) -> tuple[CommandResult, list[
             "--accept-source-agreements", "--disable-interactivity",
         ],
         timeout,
+        cancel_event,
     )
     return result, parse_winget_search(result.output) if result.exit_code == 0 else []
 
 
-def list_pins(timeout: int = 30) -> tuple[CommandResult, set[str]]:
+def list_pins(
+    timeout: int = 30,
+    cancel_event: threading.Event | None = None,
+) -> tuple[CommandResult, set[str]]:
     if os.name != "nt":
         return CommandResult(1, "", "WinGet-Pins sind nur unter Windows verfügbar."), set()
-    result = _run_winget(["pin", "list", "--disable-interactivity"], timeout)
+    result = _run_winget(
+        ["pin", "list", "--disable-interactivity"], timeout, cancel_event
+    )
     if result.exit_code != 0:
         return result, set()
     package_ids = set()
@@ -281,7 +340,10 @@ def list_pins(timeout: int = 30) -> tuple[CommandResult, set[str]]:
 
 
 def run_package_action(
-    action: str, package_id: str, timeout: int = 1800,
+    action: str,
+    package_id: str,
+    timeout: int = 1800,
+    cancel_event: threading.Event | None = None,
 ) -> CommandResult:
     if os.name != "nt":
         return CommandResult(1, "", "Paketaktionen sind nur unter Windows verfügbar.")
@@ -301,4 +363,4 @@ def run_package_action(
         args = ["pin", "remove", "--id", package_id, "--exact"]
     else:
         return CommandResult(1, "", "Unbekannte Aktion.")
-    return _run_winget(args, timeout)
+    return _run_winget(args, timeout, cancel_event)
