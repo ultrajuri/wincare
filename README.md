@@ -11,7 +11,7 @@ python -m pip install -e ".[dev]"
 wincare
 ```
 
-Voraussetzungen für den Quellcode-Start: Windows 10/11, Python 3.11+ und WinGet. Die Pipeline erstellt eine portable Windows-x64-Anwendung, die keine separate Python-Installation benötigt.
+Voraussetzungen für den Quellcode-Start: Windows 10/11, Python 3.11+ und WinGet. Die UI verwendet Tkinter/ttk aus der Python-Standardbibliothek. Die Pipeline erstellt eine portable Windows-x64-Anwendung, die keine separate Python-Installation benötigt.
 
 ## Windows-Anwendung herunterladen
 

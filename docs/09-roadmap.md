@@ -1,7 +1,7 @@
 # Roadmap und Backlog
 
 ## Phase 0: Starter (im Archiv enthalten)
-- [x] Git-Repository, Python-Paket, Qt-Diagnosefenster
+- [x] Git-Repository, Python-Paket, Tkinter/ttk-Inventaroberfläche
 - [x] Dokumentationsbasis, minimale Tests, CI-Workflow
 - [ ] Echter Windows-Smoke-Test auf Ziel-PC
 

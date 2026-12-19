@@ -20,7 +20,7 @@ Kennzeichnung: **MUST** verpflichtend, **SHOULD** bevorzugt, **MAY** optional. J
 - FR-015 SHOULD: Paket-Pins und Updatesperren berücksichtigen.
 
 ## Nichtfunktional
-- NFR-001 MUST: Windows 10/11, Python >=3.11; UI PySide6.
+- NFR-001 MUST: Windows 10/11, Python >=3.11; UI Tkinter/ttk aus der Python-Standardbibliothek.
 - NFR-002 MUST: Standardmäßig keine Administratorrechte.
 - NFR-003 MUST: Keine Telemetrie, keine Cloud-Anmeldung.
 - NFR-004 MUST: Keine Shell-Stringausführung; nur Argumentlisten und validierte Paketkennungen.
