@@ -1,4 +1,4 @@
-"""Local read-only inventory snapshots."""
+"""Local SQLite storage for inventory snapshots and the action history."""
 
 import json
 import os
@@ -41,8 +41,8 @@ def save_snapshot(applications: list[InstalledApplication]) -> str:
                 "package_id": app.package_id,
                 "available_version": app.available_version,
                 "uncertainty": app.uncertainty,
-                "confirmed_match": app.confirmed_match,
-                "match_confidence": app.match_confidence,
+                "update_available": app.update_available,
+                "pinned": app.pinned,
                 "observations": [
                     {"source": observation.source.value, "package_id": observation.package_id,
                      "source_name": observation.source_name}
@@ -96,8 +96,8 @@ def load_latest_snapshot() -> tuple[str | None, list[InstalledApplication]]:
                     )
                     for observation in item.get("observations", [])
                 ],
-                confirmed_match=item.get("confirmed_match", False),
-                match_confidence=item.get("match_confidence"),
+                update_available=item.get("update_available", False),
+                pinned=item.get("pinned", False),
             ))
         return captured_at, applications
     finally:
@@ -152,57 +152,9 @@ def read_history(limit: int = 200) -> list[dict]:
                 ("requested_at", "package_id", "package_name", "action", "command",
                  "exit_code", "state", "message"),
                 row,
+                strict=True,
             ))
             for row in rows
         ]
-    finally:
-        connection.close()
-
-
-def save_package_mapping(
-    app_name: str,
-    publisher: str | None,
-    installed_version: str | None,
-    package_id: str,
-) -> None:
-    connection = sqlite3.connect(database_path())
-    try:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS package_mappings ("
-            "app_name TEXT NOT NULL, publisher TEXT NOT NULL, installed_version TEXT NOT NULL, "
-            "package_id TEXT NOT NULL, confidence TEXT NOT NULL, confirmed_at TEXT NOT NULL, "
-            "PRIMARY KEY(app_name, publisher, installed_version))"
-        )
-        connection.execute(
-            "INSERT INTO package_mappings VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(app_name, publisher, installed_version) DO UPDATE SET "
-            "package_id=excluded.package_id, confidence=excluded.confidence, "
-            "confirmed_at=excluded.confirmed_at",
-            (
-                app_name.casefold(), (publisher or "").casefold(),
-                installed_version or "", package_id, "user-confirmed",
-                datetime.now(UTC).isoformat(),
-            ),
-        )
-        connection.commit()
-    finally:
-        connection.close()
-
-
-def read_package_mappings() -> dict[tuple[str, str, str], str]:
-    connection = sqlite3.connect(database_path())
-    try:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS package_mappings ("
-            "app_name TEXT NOT NULL, publisher TEXT NOT NULL, installed_version TEXT NOT NULL, "
-            "package_id TEXT NOT NULL, confidence TEXT NOT NULL, confirmed_at TEXT NOT NULL, "
-            "PRIMARY KEY(app_name, publisher, installed_version))"
-        )
-        return {
-            (name, publisher, version): package_id
-            for name, publisher, version, package_id in connection.execute(
-                "SELECT app_name, publisher, installed_version, package_id FROM package_mappings"
-            )
-        }
     finally:
         connection.close()

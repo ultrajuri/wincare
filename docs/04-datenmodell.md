@@ -1,34 +1,33 @@
-# Datenmodell (geplant)
+# Datenmodell
 
-## InstalledApplication
-- `local_id`: interne stabile ID (UUID)
-- `display_name`: String
-- `publisher`: String|null
-- `installed_version`: String|null
-- `installed_scope`: user|machine|unknown
-- `install_location`: String|null (sensibel, nur lokal)
-- `uninstall_registry_key`: String|null
-- `observations`: Liste von Quellenbelegen
-- `first_seen_at`, `last_seen_at`: Zeitstempel
+## InstalledApplication (umgesetzt, `domain.py`)
+- `display_name`, `publisher`, `installed_version`, `installed_scope`
+- `source`: winget | registry | unknown (Erkennungsweg)
+- `package_id`: Katalog-ID (z. B. `Git.Git`), lokale ID (`ARP\…`, `MSIX\…`) oder null
+- `available_version`, `update_available`, `pinned`
+- `uncertainty`: nachvollziehbarer Erkennungsstatus
+- `observations`: Quellenbelege (WinGet-Quelle wie `winget`/`msstore`, Registry)
+- Abgeleitet: `origin` (winget | msstore | unmanaged), `app_uid` (stabiler Hash aus Name, Version, Paket-ID, Hersteller) als Adresse für Aktionen
 
-## PackageMatch
-- `app_id`, `package_id`, `repository`: IDs
-- `confidence`: exact|candidate|none
-- `reason`: nachvollziehbare Zuordnungsbegründung
-- `confirmed_by_user`: bool
-- `available_version`: String|null
-- `pinned`: bool|null
+## Conflict (umgesetzt, `conflicts.py`)
+- `key` (normalisierter Name), `kind`: sources | versions | duplicate
+- `title`, `explanation`, `recommendation`
+- `members` (UIDs, beste zuerst), `keep` (empfohlene UID)
 
-## ActionRecord
-- `action_id`, `app_id`, `action_type`: update|uninstall
-- `requested_at`, `started_at`, `finished_at`
-- `command_args`: Liste ohne Secrets
-- `consent_recorded`: bool
-- `exit_code`, `result_state`: success|failure|cancelled|unknown
-- `message`: gekürzte Fehlermeldung
+## ActionRecord (umgesetzt, Tabelle `action_history`)
+- `requested_at`, `package_id`, `package_name`, `action`: upgrade | uninstall
+- `command`: vollständige WinGet-Argumentliste
+- `exit_code`, `state`: success | failure | cancelled
+- `message`: gekürzte Ausgabe (max. 1000 Zeichen)
+
+## Snapshot (Tabelle `inventory_snapshots`)
+Zeitstempel und JSON des Inventars; der jüngste Snapshot wird beim Start sofort angezeigt.
+
+## Zurückgestellt
+`PackageMatch` (manuelle Katalogzuordnung, FR-013) ist entfallen. Ältere Datenbanken behalten die Tabelle `package_mappings`; sie wird nicht mehr gelesen.
 
 ## Wichtige Regeln
-Keine Zusammenführung allein aufgrund ähnlicher Namen. Identitäten aus mehreren Quellen erhalten Provenienz. Versionen sind nicht immer semantisch vergleichbar. Fehlende Felder sind NULL, nicht geschätzt.
+Keine Zusammenführung allein aufgrund ähnlicher Namen – Konflikte werden nur als „möglich“ gemeldet. Versionen sind nicht immer semantisch vergleichbar. Fehlende Felder sind NULL, nicht geschätzt.
 
 ## Persistenz
-SQLite mit Schema-Migrationen; Logs und Datenbank im lokalen AppData-Verzeichnis, nicht im Git-Repo. Exportdaten explizit durch Benutzer auslösen.
+SQLite in `%LOCALAPPDATA%\WinCare`, nicht im Git-Repo. Export nur auf ausdrückliche Anforderung.

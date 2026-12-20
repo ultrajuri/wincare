@@ -16,7 +16,10 @@ def scan_registry() -> list[InstalledApplication]:
     roots = (
         (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
         (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
     )
     views = (
         getattr(winreg, "KEY_READ", 0) | getattr(winreg, "KEY_WOW64_64KEY", 0),
@@ -68,10 +71,12 @@ def scan_registry() -> list[InstalledApplication]:
                     key_id = "\0".join(identity)
                     app = results.get(key_id)
                     if app is None:
+                        publisher = str(values.get("Publisher") or "").strip()
+                        version = str(values.get("DisplayVersion") or "").strip()
                         app = InstalledApplication(
                             display_name=name,
-                            publisher=str(values["Publisher"]).strip() if values.get("Publisher") else None,
-                            installed_version=str(values["DisplayVersion"]).strip() if values.get("DisplayVersion") else None,
+                            publisher=publisher or None,
+                            installed_version=version or None,
                             installed_scope="unknown",
                             source=ScanSource.REGISTRY,
                             uncertainty="Keine WinGet-Zuordnung",

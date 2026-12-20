@@ -1,25 +1,31 @@
 # Architektur
 
-## Komponenten
-1. `ui`: HTML/CSS/JavaScript im Standardbrowser, reine Präsentation, asynchrone API-Aufrufe.
-2. `application`: Scan-/Update-/Deinstallations-Use-Cases, Freigabefluss.
-3. `domain`: Paketidentität, Quellen, Zustände, Risikoklassen.
-4. `adapters/winget`: Prozessaufrufe, Parsing, Fehlerklassifikation.
-5. `adapters/windows`: optional Registry-Uninstall-Einträge (HKCU/HKLM, 32/64 Bit).
-6. `storage`: SQLite für Snapshots und Historie.
-7. `policy`: Schutzregeln, Validierung, Benutzerbestätigung.
+## Komponenten (`src/wincare`)
+1. `web/` – UI: HTML/CSS/JavaScript, reine Präsentation, pollt die lokale API.
+2. `web_server.py` – Loopback-HTTP-Server (127.0.0.1, Zufallsport, Sitzungstoken, Host-/Origin-Prüfung, CSP), Start des App-Fensters, Idle-Abschaltung, `--self-test`.
+3. `manager.py` – Use-Cases: Scan, Aktionsplanung und -ausführung, Historie, Export; genau eine Aufgabe gleichzeitig.
+4. `inventory.py` – Scan-Orchestrierung: `winget list` + Registry zusammenführen, Updates und Pins anwenden.
+5. `conflicts.py` – Erkennung möglicher Mehrfachinstallationen inkl. Empfehlung.
+6. `policy.py` – Schutzliste und Regeln, welche Aktion für einen Eintrag zulässig ist.
+7. `domain.py` – Inventarmodell, Herkunft, stabile Zeilen-ID, CSV.
+8. `winget.py` – WinGet-Prozessadapter, Tabellenparser, Argumentaufbau mit Validierung.
+9. `adapters/windows_registry.py` – Uninstall-Einträge (HKCU/HKLM, 32/64 Bit).
+10. `storage.py` – SQLite für Snapshots und Aktionshistorie.
 
 ## Abhängigkeitsrichtung
-Browser-UI -> Loopback-API -> Application -> Domain; Adapter implementieren Ports des Application-Layers. Domain kennt weder Browser noch subprocess.
+Browser-UI → Loopback-API → Manager → Inventory/Policy/Conflicts → Domain; Adapter (WinGet, Registry, SQLite) werden nur von Manager/Inventory genutzt. Domain kennt weder HTTP noch subprocess.
 
 ## Scanablauf
-Start -> Verfügbarkeit prüfen -> Quellen lesen -> Ergebnisse normalisieren -> vorsichtig deduplizieren -> Herkunft/Unsicherheit markieren -> Snapshot speichern -> UI aktualisieren.
+`winget list` → Registry lesen → Registry-Einträge per Name+Version (Fallback: eindeutiger Name, gekürzte Namen per Präfix) an WinGet-Zeilen anreichern, nur unbekannte ergänzen → `winget upgrade` und `winget pin list` → Updates/Pins markieren → Konflikte berechnen → Snapshot speichern → UI aktualisieren. Schlägt die Update-Prüfung fehl, gilt der Scan als Teilscan (Fallback: Spalte „Verfügbar“ aus `winget list`).
 
 ## Aktionen
-Auswahl -> Identität/Quelle verifizieren -> Plan anzeigen -> Nutzer bestätigt -> Prozess starten -> Exitcode erfassen -> erneuter Scan -> Ergebnis protokollieren.
+UI sendet `{action, uid}` → Manager sucht die Zeile im aktuellen Inventar, prüft Schutzregeln, Pins und Paket-ID, baut die Argumentliste (vor Ausführung, Fehler sofort als HTTP 409) → Bestätigung bereits im UI erfolgt → Prozess im Hintergrund-Thread → Exitcode und letzte Ausgabezeile → Historie → automatischer Neuscan.
+
+## Fenster und Lebenszyklus
+Start öffnet Edge im App-Modus mit eigenem Profil (ADR-009), sonst den Standardbrowser. Die UI sendet alle 15 s einen Heartbeat. Der Server beendet sich, wenn das Fenster geschlossen wird oder 120 s kein Heartbeat kommt – nie während einer laufenden Aktion.
 
 ## Threading
-HTTP-Server bindet ausschließlich an 127.0.0.1 und verlangt ein zufälliges Sitzungstoken. Lese- und Aktions-Tasks laufen in Hintergrund-Threads; WinGet niemals synchron im HTTP-Handler ausführen. Maximal eine Aktion gleichzeitig. Abbruch nicht als erfolgreiche Rücknahme darstellen.
+WinGet läuft nie synchron im HTTP-Handler. Maximal eine Aufgabe (Scan oder Aktion) gleichzeitig. Abbruch beendet den WinGet-Prozess, ist aber keine Rücknahme bereits gestarteter Installer.
 
-## Repository-Zielstruktur
-`src/wincare/{ui,application,domain,adapters,storage,policy}` wird inkrementell ergänzt. Der Starter besitzt bewusst nur `app.py` und `winget.py`.
+## Build und Auslieferung
+`packaging/` enthält Versionsstempel, Icon-Generator, PyInstaller-Spec (onedir), SBOM-Nachbearbeitung und MSIX-Layout; Details in `10-entwicklung.md`.

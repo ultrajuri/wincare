@@ -1,11 +1,16 @@
 from unittest.mock import patch
 
+import pytest
+
 from wincare.domain import ScanSource, applications_to_csv
 from wincare.winget import (
     CommandResult,
+    build_action_args,
     check_winget,
+    list_upgrades,
     list_winget,
     parse_winget_list,
+    parse_winget_upgrades,
     run_package_action,
 )
 
@@ -126,22 +131,43 @@ Beispiel-App                Hersteller.X   2.4.1         winget
 
 
 def test_mutating_command_uses_validated_args_without_console_window():
+    args = build_action_args("upgrade", "Example.App", source="winget")
     with (
         patch("wincare.winget.os.name", "nt"),
         patch("wincare.winget.shutil.which", return_value="winget.exe"),
         patch("wincare.winget.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
         patch("wincare.winget.subprocess.Popen", return_value=FakeProcess("ok")) as run,
     ):
-        result = run_package_action("upgrade", "Example.App")
+        result = run_package_action(args)
 
     assert result.exit_code == 0
     assert run.call_args.args[0] == [
-        "winget.exe", "upgrade", "--id", "Example.App", "--exact",
-        "--disable-interactivity", "--accept-source-agreements",
-        "--accept-package-agreements", "--silent",
+        "winget.exe", "upgrade", "--id", "Example.App", "--exact", "--source", "winget",
+        "--silent", "--accept-package-agreements",
+        "--accept-source-agreements", "--disable-interactivity",
     ]
     assert run.call_args.kwargs["shell"] is False
     assert run.call_args.kwargs["creationflags"] == 0x08000000
+
+
+def test_uninstall_args_are_valid_for_winget_uninstall():
+    args = build_action_args("uninstall", "ARP\\Machine\\X64\\{1234-AB}", version="1.2.0")
+
+    assert "--accept-package-agreements" not in args
+    assert "--source" not in args
+    assert args[:4] == ["uninstall", "--id", "ARP\\Machine\\X64\\{1234-AB}", "--exact"]
+    assert args[4:6] == ["--version", "1.2.0"]
+
+
+def test_local_and_truncated_ids_are_restricted():
+    with pytest.raises(ValueError):
+        build_action_args("upgrade", "ARP\\Machine\\X64\\Tool")
+    with pytest.raises(ValueError):
+        build_action_args("uninstall", "ARP\\Machine\\X64\\Very long na…")
+    with pytest.raises(ValueError):
+        build_action_args("uninstall", "-–force")
+    with pytest.raises(ValueError):
+        build_action_args("pin", "Example.App")
 
 
 def test_cancelled_process_is_terminated():
@@ -157,7 +183,39 @@ def test_cancelled_process_is_terminated():
     with patch("wincare.winget.os.name", "nt"), patch(
         "wincare.winget.shutil.which", return_value="winget.exe"
     ), patch("wincare.winget.subprocess.Popen", return_value=process):
-        result = run_package_action("upgrade", "Example.App", cancel_event=CancelEvent())
+        result = run_package_action(
+            build_action_args("upgrade", "Example.App"), cancel_event=CancelEvent(),
+        )
 
     assert result.exit_code == -2
     assert process.terminated
+
+
+def test_parse_german_upgrade_table_ignores_footer_and_explicit_table():
+    output = """   - \r   \\ \rName              ID              Version   Verfügbar   Quelle
+---------------------------------------------------------------------
+Beispiel Editor   Example.Editor  1.0.0     1.2.0       winget
+Store App         9NBLGGH4NNS1    2.0       2.1         msstore
+2 Aktualisierungen verfügbar.
+
+Die folgenden Pakete haben ein Upgrade, erfordern jedoch explizites Targeting:
+Name              ID              Version   Verfügbar   Quelle
+---------------------------------------------------------------------
+Pinned App        Pinned.App      1.0       2.0         winget
+"""
+    upgrades = parse_winget_upgrades(output)
+
+    assert [app.package_id for app in upgrades] == ["Example.Editor", "9NBLGGH4NNS1"]
+    assert upgrades[0].available_version == "1.2.0"
+    assert upgrades[1].observations[0].source_name == "msstore"
+
+
+def test_no_upgrades_exit_code_is_not_an_error():
+    with patch("wincare.winget.os.name", "nt"), patch(
+        "wincare.winget._run_winget",
+        return_value=CommandResult(0x8A150014, "Kein installiertes Paket gefunden.", ""),
+    ):
+        result, upgrades = list_upgrades()
+
+    assert result.exit_code == 0
+    assert upgrades == []
