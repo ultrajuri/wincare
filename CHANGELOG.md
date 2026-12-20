@@ -8,7 +8,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - Oberfläche auf einen Bildschirm reduziert: automatischer Scan beim Start, Kennzahlen „Installiert / Updates / Konflikte / Ohne WinGet-Verwaltung“ als Filter, Liste mit Detailpanel. Dashboard, Navigation und Einzelknöpfe für Diagnose, Update-Prüfung, Pins und Paketzuordnung entfallen.
 - Updates werden im selben Scan ermittelt; Update und Deinstallation betreffen genau eine App und werden per Inventar-ID statt Paket-ID-Liste angefordert.
 - WinCare öffnet sich in einem eigenen App-Fenster (Edge-App-Modus) und beendet sich nach dem Schließen.
-- Pipeline in einem Workflow zusammengeführt: Testmatrix Python 3.11–3.13, Versionsstempel, PyInstaller onedir mit selbst kompiliertem Bootloader, Icon und Versionsressource, Smoke-Test, CycloneDX-SBOM mit Grype-Gate, CodeQL, Dependency Review, Dependabot, Provenance-Attestierung, optionales Code-Signing, MSIX für den Microsoft Store. Alle Actions auf Node-24-Versionen per SHA gepinnt (behebt „Node.js 20 is deprecated“).
+- Pipeline in einem Workflow zusammengeführt: Testmatrix Python 3.11–3.14, Build mit Python 3.14, Versionsstempel, PyInstaller onedir mit selbst kompiliertem Bootloader, Icon und Versionsressource, Smoke-Test, CycloneDX-SBOM mit Grype-Gate, CodeQL, Dependency Review, Dependabot, Provenance-Attestierung, optionales Code-Signing, MSIX für den Microsoft Store. Alle Actions auf Node-24-Versionen per SHA gepinnt (behebt „Node.js 20 is deprecated“).
 
 ### Hinzugefügt
 - Konflikterkennung für Mehrfachinstallationen mit Erklärung und Empfehlung.

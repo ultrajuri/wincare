@@ -25,4 +25,4 @@
 Anonymisierte, synthetische Ausgaben für `winget list`, `upgrade`, unterschiedliche Sprachversionen, lange Namen, CJK-Zeichen, unbekannte Versionen. Keine echten privaten Inventardaten committen. Tests schreiben nur in ein temporäres `%LOCALAPPDATA%` (`tests/conftest.py`).
 
 ## Definition of Done
-Code Review, grüne CI (Lint, Tests auf Python 3.11–3.13, Build, Smoke-Test, SBOM-Scan), Dokumentation, keine unbeabsichtigten Systemänderungen, Changelog.
+Code Review, grüne CI (Lint, Tests auf Python 3.11–3.14, Build, Smoke-Test, SBOM-Scan), Dokumentation, keine unbeabsichtigten Systemänderungen, Changelog.

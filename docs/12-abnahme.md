@@ -12,7 +12,7 @@
 - [x] Konflikte werden erklärt, mit Empfehlung und Deinstallationsangebot (FR-011).
 - [x] Deinstallation einer App nach Bestätigung; geschützte Komponenten blockiert (FR-009, FR-010).
 - [x] Fehler/Abbruch im UI und im Verlauf korrekt dargestellt (FR-008, FR-012).
-- [x] CI: Lint, Tests (3.11–3.13), Build, Smoke-Test, SBOM-Scan, versionierte Artefakte (NFR-011).
+- [x] CI: Lint, Tests (3.11–3.14), Build, Smoke-Test, SBOM-Scan, versionierte Artefakte (NFR-011).
 - [ ] Windows-Start und je eine echte Update-/Deinstallationsaktion auf dem Nutzer-PC bestätigt.
 
 ## v1.0

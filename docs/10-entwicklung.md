@@ -29,10 +29,10 @@ python -m PyInstaller --noconfirm --clean packaging/wincare.spec
 
 ## CI (`.github/workflows/ci.yml`)
 Läuft für Pushes auf alle Branches, Tags `v*.*.*`, Pull Requests, manuell und wöchentlich.
-1. **Lint & test** auf Windows mit Python 3.11, 3.12, 3.13 (Ruff inkl. Bandit-Regeln, pytest).
-2. **Dependency review** (nur Pull Requests).
-3. **Build**: Versionsstempel → Icon → hash-gepinnte Build-Tools, Bootloader aus Quellcode → PyInstaller onedir → `--self-test` → optional Signieren → CycloneDX-SBOM → ZIP + `SHA256SUMS.txt` → Artefakt; zusätzlich unsigniertes MSIX für den Store.
-4. **Vulnerability scan**: Grype auf der SBOM; behebbare Funde ab *high* lassen den Lauf scheitern; SARIF → Code Scanning.
+1. **Lint & test** auf Windows mit Python 3.11 bis 3.14 (Ruff inkl. Bandit-Regeln, pytest).
+2. **Dependency review** (nur Pull Requests; erfordert aktivierten *Dependency graph* unter Settings › Advanced Security).
+3. **Build** (Python aus `BUILD_PYTHON`, immer neuester Patch; nur Versionslinien mit Windows-Binärreleases – 3.13 erhält keine mehr): Versionsstempel → Icon → hash-gepinnte Build-Tools, Bootloader aus Quellcode → PyInstaller onedir → `--self-test` → optional Signieren → CycloneDX-SBOM → ZIP + `SHA256SUMS.txt` → Artefakt; zusätzlich unsigniertes MSIX für den Store.
+4. **Vulnerability scan**: Grype auf der SBOM; behebbare Funde ab *high* lassen den Lauf scheitern; SARIF → Code Scanning (Funde werden der festlegenden Datei zugeordnet: CPython → `ci.yml`, Pakete → Lock-Datei).
 5. **Release** (nur Tags): Prüfsummen verifizieren, Provenance attestieren, GitHub Release mit ZIP, SBOM und Prüfsummen.
 
 Zusätzlich `codeql.yml` und Dependabot (`.github/dependabot.yml`). Keine Live-Installationen in CI.
