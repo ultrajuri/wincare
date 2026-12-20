@@ -32,6 +32,18 @@ def test_protected_application_uses_name_and_publisher():
     assert not is_protected(InstalledApplication(display_name="Example Editor", publisher="Example Ltd"))
 
 
+def test_msix_frameworks_are_protected_and_not_reported_as_conflicts():
+    manager = WinCareManager()
+    manager._set_applications([
+        winget_app("Microsoft.UI.Xaml.2.8", "Microsoft.UI.Xaml.2.8", version="8.2511.26001.0"),
+        winget_app("Microsoft.UI.Xaml.2.8", "Microsoft.UI.Xaml.2.8", version="8.2501.31001.0"),
+    ])
+
+    state = manager.state()
+    assert state["conflicts"] == []
+    assert not any(app["can_uninstall"] for app in state["applications"])
+
+
 def test_uninstall_of_protected_package_is_refused_before_any_action():
     manager = WinCareManager()
     runtime = winget_app("Windows App Runtime", "Microsoft.WindowsAppRuntime")
@@ -104,6 +116,22 @@ def test_action_is_recorded_and_followed_by_rescan():
     assert entry["command"].startswith("winget upgrade --id Example.Editor --exact")
 
 
+def test_uninstall_reported_successful_but_still_installed_is_flagged():
+    manager = WinCareManager()
+    app = winget_app("Editor", "Example.Editor", version="1.0")
+    manager.applications = [app]
+    plan = manager._plan_action({"action": "uninstall", "uid": app_uid(app)})
+    still_there = [winget_app("Editor", "Example.Editor", version="1.0")]
+
+    with patch("wincare.manager.run_package_action", return_value=CommandResult(0, "ok", "")), \
+         patch("wincare.manager.scan_inventory", return_value=(CommandResult(0, "", ""), still_there)):
+        outcome = manager._execute(*plan, threading.Event())
+
+    assert outcome["unverified"]
+    assert "weiterhin installiert" in outcome["message"]
+    assert read_history()[0]["state"] == "unverified"
+
+
 def test_failed_action_reports_exit_code_and_last_output_line():
     manager = WinCareManager()
     app = winget_app("Editor", "Example.Editor")
@@ -146,7 +174,8 @@ def test_running_task_can_be_cancelled():
     manager = WinCareManager()
     started = threading.Event()
 
-    def blocked_scan(cancel_event):
+    def blocked_scan(cancel_event, progress):
+        progress("Installierte Apps werden gelesen", 1, 3)
         started.set()
         assert cancel_event.wait(timeout=2)
         return CommandResult(-2, "", "Abbruch angefordert."), []
@@ -154,7 +183,9 @@ def test_running_task_can_be_cancelled():
     with patch("wincare.manager.scan_inventory", side_effect=blocked_scan):
         task_id = manager.start_task("scan")
         assert started.wait(timeout=2)
-        with pytest.raises(RuntimeError, match="läuft bereits"):
+        assert manager.tasks[task_id]["progress"]["step"] == "Installierte Apps werden gelesen"
+        assert manager.tasks[task_id]["progress"]["total"] == 3
+        with pytest.raises(RuntimeError, match="läuft bereits: Scan"):
             manager.start_task("scan")
         assert manager.cancel_task(task_id)
         deadline = time.monotonic() + 2
@@ -163,4 +194,5 @@ def test_running_task_can_be_cancelled():
             time.sleep(0.01)
 
     assert manager.tasks[task_id]["state"] == "cancelled"
+    assert manager.tasks[task_id]["finished_at"]
     assert not manager.cancel_task(task_id)

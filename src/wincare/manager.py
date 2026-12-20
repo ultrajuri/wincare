@@ -3,6 +3,7 @@
 import sqlite3
 import threading
 import uuid
+from datetime import UTC, datetime
 
 from . import BUILD_VERSION
 from .conflicts import Conflict, find_conflicts
@@ -10,7 +11,7 @@ from .domain import InstalledApplication, app_uid, applications_to_csv, origin, 
 from .inventory import scan_inventory
 from .policy import is_protected, uninstall_block_reason, update_block_reason
 from .storage import load_latest_snapshot, read_history, record_action, save_snapshot
-from .winget import build_action_args, run_package_action
+from .winget import build_action_args, parse_progress, run_package_action
 
 ACTION_LABELS = {"upgrade": "Aktualisierung", "uninstall": "Deinstallation"}
 TASK_KINDS = frozenset({"scan", "action"})
@@ -52,6 +53,16 @@ def _last_line(text: str, limit: int = 300) -> str:
     return lines[-1][:limit] if lines else ""
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _task_label(task: dict) -> str:
+    if task.get("kind") == "scan":
+        return "Scan"
+    return f"{ACTION_LABELS.get(task.get('action'), 'Aktion')} von {task.get('name', '?')}"
+
+
 class WinCareManager:
     def __init__(self):
         self.lock = threading.RLock()
@@ -80,7 +91,10 @@ class WinCareManager:
                 "conflicts": [item.to_dict() for item in self.conflicts],
                 "last_scan": self.last_scan,
                 "scan_warning": self.scan_warning,
-                "tasks": list(self.tasks.values())[-20:],
+                "tasks": [
+                    {**task, "progress": dict(task.get("progress") or {})}
+                    for task in list(self.tasks.values())[-20:]
+                ],
             }
 
     def history(self) -> list[dict]:
@@ -101,13 +115,26 @@ class WinCareManager:
             raise ValueError("Unbekannte Aufgabe.")
         plan = self._plan_action(payload or {}) if kind == "action" else None
         task_id = uuid.uuid4().hex
-        task = {"id": task_id, "kind": kind, "state": "running", "message": "Wird ausgeführt"}
+        task = {
+            "id": task_id, "kind": kind, "state": "running", "message": "Wird ausgeführt",
+            "started_at": _now(), "finished_at": None,
+            "progress": {"step": "Wird gestartet", "number": 0, "total": 0,
+                         "percent": None, "detail": ""},
+        }
         if plan:
             task.update(action=plan[1][0], uid=app_uid(plan[0]), name=plan[0].display_name)
         cancel_event = threading.Event()
         with self.lock:
-            if self.has_running_task():
-                raise RuntimeError("Es läuft bereits ein Scan oder eine Aktion.")
+            running = next(
+                (item for item in self.tasks.values()
+                 if item["state"] in {"running", "cancelling"}),
+                None,
+            )
+            if running:
+                raise RuntimeError(
+                    f"Es läuft bereits: {_task_label(running)}. WinCare führt Scans und "
+                    "Aktionen nacheinander aus, weil sich Installer gegenseitig blockieren."
+                )
             self.tasks[task_id] = task
             self.cancel_events[task_id] = cancel_event
         threading.Thread(
@@ -115,6 +142,14 @@ class WinCareManager:
             name=f"wincare-{kind}", daemon=True,
         ).start()
         return task_id
+
+    def _progress(self, task_id: str | None, **fields) -> None:
+        if task_id is None:
+            return
+        with self.lock:
+            task = self.tasks.get(task_id)
+            if task is not None:
+                task.setdefault("progress", {}).update(fields)
 
     def cancel_task(self, task_id: str) -> bool:
         with self.lock:
@@ -161,14 +196,17 @@ class WinCareManager:
         cancel_event = cancel_event or threading.Event()
         try:
             if kind == "scan":
-                message, partial = self._scan(cancel_event)
+                message, partial = self._scan(cancel_event, task_id)
                 state, outcome = ("partial" if partial else "complete"), {"partial": partial}
             elif kind == "action" and plan:
-                outcome = self._execute(*plan, cancel_event)
+                outcome = self._execute(*plan, cancel_event, task_id=task_id)
                 message = outcome["message"]
-                state = "complete" if outcome["success"] else (
-                    "cancelled" if outcome["exit_code"] == -2 else "failed"
-                )
+                if outcome.get("unverified"):
+                    state = "warning"
+                elif outcome["success"]:
+                    state = "complete"
+                else:
+                    state = "cancelled" if outcome["exit_code"] == -2 else "failed"
             else:
                 raise ValueError("Unbekannte Aufgabe.")
             with self.lock:
@@ -182,9 +220,21 @@ class WinCareManager:
         finally:
             with self.lock:
                 self.cancel_events.pop(task_id, None)
+                if task_id in self.tasks:
+                    self.tasks[task_id]["finished_at"] = _now()
 
-    def _scan(self, cancel_event: threading.Event) -> tuple[str, bool]:
-        result, applications = scan_inventory(cancel_event=cancel_event)
+    def _scan(
+        self, cancel_event: threading.Event, task_id: str | None = None, offset: int = 0,
+    ) -> tuple[str, bool]:
+        """Run a scan; `offset` shifts the step numbers when the scan follows an action."""
+
+        def step(label: str, number: int, total: int) -> None:
+            self._progress(
+                task_id, step=label, number=offset + number, total=offset + total,
+                percent=None, detail="",
+            )
+
+        result, applications = scan_inventory(cancel_event=cancel_event, progress=step)
         if cancel_event.is_set():
             raise _Cancelled("Abgebrochen.")
         if result.exit_code != 0 and not applications:
@@ -210,24 +260,46 @@ class WinCareManager:
         app: InstalledApplication,
         args: list[str],
         cancel_event: threading.Event,
+        task_id: str | None = None,
     ) -> dict:
         action = args[0]
-        result = run_package_action(args, cancel_event=cancel_event)
-        success = result.exit_code == 0
-        detail = result.error or result.output[-800:]
-        record_action(
-            app.package_id or "", app.display_name, action, "winget " + " ".join(args),
-            result.exit_code,
-            "success" if success else "cancelled" if result.exit_code == -2 else "failure",
-            detail,
-        )
         label = ACTION_LABELS[action]
+        self._progress(
+            task_id, step=f"WinGet führt die {label} aus", number=1, total=4,
+            percent=None, detail="",
+        )
+
+        def on_output(text: str) -> None:
+            percent, detail = parse_progress(text)
+            self._progress(task_id, percent=percent, detail=detail)
+
+        result = run_package_action(args, cancel_event=cancel_event, on_output=on_output)
+        success = result.exit_code == 0
+        unverified = False
+        detail = result.error or result.output[-800:]
         if success:
             message = f"{label} von {app.display_name} abgeschlossen."
             try:
-                self._scan(cancel_event)
+                self._scan(cancel_event, task_id, offset=1)
+                with self.lock:
+                    still_there = any(app_uid(item) == app_uid(app) for item in self.applications)
             except (OSError, RuntimeError, sqlite3.Error):
+                still_there = False
                 message += " Der anschließende Scan ist fehlgeschlagen – bitte neu scannen."
+            if still_there:
+                unverified = True
+                version = app.installed_version or "unbekannt"
+                message = (
+                    f"WinGet meldet die Deinstallation von {app.display_name} als erfolgreich, "
+                    f"aber Version {version} ist weiterhin installiert. Windows behält "
+                    "gemeinsam genutzte Komponenten, solange andere Apps oder Benutzer sie "
+                    "benötigen; manche Deinstallationen wirken erst nach einem Neustart."
+                    if action == "uninstall" else
+                    f"WinGet meldet die Aktualisierung von {app.display_name} als erfolgreich, "
+                    f"aber der Scan zeigt weiterhin Version {version}. Manche Apps "
+                    "aktualisieren sich erst nach einem Neustart oder beim nächsten Start."
+                )
+                detail = f"{message}\n{detail}"
         elif result.exit_code == -2:
             message = f"{label} von {app.display_name} abgebrochen."
         else:
@@ -235,7 +307,17 @@ class WinCareManager:
                 f"{label} von {app.display_name} fehlgeschlagen "
                 f"(WinGet-Exitcode {result.exit_code}). {_last_line(detail)}"
             ).strip()
+        if unverified:
+            state = "unverified"
+        elif success:
+            state = "success"
+        else:
+            state = "cancelled" if result.exit_code == -2 else "failure"
+        record_action(
+            app.package_id or "", app.display_name, action, "winget " + " ".join(args),
+            result.exit_code, state, detail,
+        )
         return {
-            "success": success, "exit_code": result.exit_code,
+            "success": success, "unverified": unverified, "exit_code": result.exit_code,
             "message": message, "uid": app_uid(app),
         }

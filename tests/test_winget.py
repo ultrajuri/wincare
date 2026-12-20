@@ -1,3 +1,4 @@
+import io
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +10,7 @@ from wincare.winget import (
     check_winget,
     list_upgrades,
     list_winget,
+    parse_progress,
     parse_winget_list,
     parse_winget_upgrades,
     run_package_action,
@@ -16,16 +18,11 @@ from wincare.winget import (
 
 
 class FakeProcess:
-    def __init__(self, output):
-        self.returncode = None
-        self.output = output
+    def __init__(self, output, running=False):
+        self.returncode = None if running else 0
         self.terminated = False
-        self.stdout = None
-        self.stderr = None
-
-    def communicate(self, timeout=None):
-        self.returncode = 0
-        return self.output, ""
+        self.stdout = io.BytesIO(output.encode("utf-8"))
+        self.stderr = io.BytesIO()
 
     def poll(self):
         return self.returncode
@@ -171,7 +168,7 @@ def test_local_and_truncated_ids_are_restricted():
 
 
 def test_cancelled_process_is_terminated():
-    process = FakeProcess("")
+    process = FakeProcess("", running=True)
 
     class CancelEvent:
         checks = 0
@@ -219,3 +216,27 @@ def test_no_upgrades_exit_code_is_not_an_error():
 
     assert result.exit_code == 0
     assert upgrades == []
+
+
+def test_progress_uses_latest_redrawn_segment_and_last_status_line():
+    output = (
+        "Gefunden Beispiel [Example.App] Version 2.0\n"
+        "Download läuft https://example.invalid/setup.exe\n"
+        "  ██▒▒▒▒  1.00 MB / 4.00 MB\r  ██████▒▒  3.00 MB / 4.00 MB"
+    )
+    assert parse_progress(output) == (75, "Download läuft https://example.invalid/setup.exe")
+    assert parse_progress("Paket wird installiert …\r  -  \r 42%") == (42, "Paket wird installiert …")
+    assert parse_progress("Erfolgreich deinstalliert\n") == (None, "Erfolgreich deinstalliert")
+
+
+def test_streamed_output_is_reported_while_running():
+    seen = []
+    with patch("wincare.winget.os.name", "nt"), patch(
+        "wincare.winget.shutil.which", return_value="winget.exe"
+    ), patch("wincare.winget.subprocess.Popen", return_value=FakeProcess("Starte …\n")):
+        result = run_package_action(
+            build_action_args("uninstall", "Example.App"), on_output=seen.append,
+        )
+
+    assert result.output == "Starte …"
+    assert seen == ["Starte …\n"]

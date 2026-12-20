@@ -8,12 +8,23 @@ PROTECTED_TERMS = (
     ".net", "dotnet", "runtime", "driver", "chipset", "firmware",
     "webview2", "windows sdk",
 )
+# MSIX framework packages: Windows keeps one per architecture and version as long
+# as any app of any user depends on it, so parallel entries are expected.
+FRAMEWORK_PREFIXES = (
+    "microsoft.ui.xaml.", "microsoft.vclibs.", "microsoft.net.native.",
+    "microsoft.windowsappruntime", "microsoft.services.store.engagement",
+    "microsoft.directxruntime", "microsoft.winappruntime",
+)
 SETTINGS_HINT = "Deinstallation bei Bedarf über Windows-Einstellungen › Apps."
 
 
 def is_protected(application: InstalledApplication) -> bool:
     identity = f"{application.display_name} {application.publisher or ''}".casefold()
-    return any(term in identity for term in PROTECTED_TERMS)
+    if any(term in identity for term in PROTECTED_TERMS):
+        return True
+    package_id = (application.package_id or "").casefold().removeprefix("msix\\")
+    names = (application.display_name.casefold(), package_id)
+    return any(name.startswith(FRAMEWORK_PREFIXES) for name in names)
 
 
 def update_block_reason(app: InstalledApplication) -> str | None:

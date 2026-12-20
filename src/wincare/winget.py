@@ -42,6 +42,8 @@ _HEADER_ALIASES = {
 
 
 def _stop_process(process: subprocess.Popen) -> None:
+    # Pipes stay open: the reader threads end on EOF, while closing a pipe that a
+    # blocked reader (or an installer child that inherited it) holds can hang.
     if process.poll() is None:
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
@@ -50,17 +52,67 @@ def _stop_process(process: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
-    for stream in (process.stdout, process.stderr):
-        if stream:
-            stream.close()
+
+
+_PROGRESS_BYTES = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)\s*/\s*(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)", re.IGNORECASE
+)
+_PROGRESS_PERCENT = re.compile(r"(\d{1,3})\s*%")
+_UNITS = {"b": 1, "kb": 2**10, "mb": 2**20, "gb": 2**30}
+
+
+def _size(number: str, unit: str) -> float:
+    return float(number.replace(",", ".")) * _UNITS[unit.casefold()]
+
+
+def parse_progress(output: str) -> tuple[int | None, str]:
+    """Return (percent, last status line) from streamed WinGet output.
+
+    WinGet redraws progress bars with carriage returns; only the latest segment
+    counts. Lines without letters (spinners, bare bars) are not status text.
+    """
+    segments = [
+        segment.strip() for segment in re.split(r"[\r\n]+", _ANSI.sub("", output))
+        if segment.strip()
+    ]
+    percent = None
+    if segments:
+        latest = segments[-1]
+        if match := _PROGRESS_BYTES.search(latest):
+            total = _size(match.group(3), match.group(4))
+            if total > 0:
+                percent = min(100, int(_size(match.group(1), match.group(2)) * 100 / total))
+        elif match := _PROGRESS_PERCENT.search(latest):
+            percent = min(100, int(match.group(1)))
+    detail = next(
+        (
+            segment for segment in reversed(segments)
+            if re.search(r"[^\W\d_]{3}", segment)
+            and not _PROGRESS_BYTES.search(segment) and not _PROGRESS_PERCENT.search(segment)
+        ),
+        "",
+    )
+    return percent, detail[:160]
+
+
+def _drain(stream, sink: list[bytes], on_chunk=None) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        while chunk := stream.read1(4096):
+            sink.append(chunk)
+            if on_chunk:
+                on_chunk()
 
 
 def _run_winget(
     args: Sequence[str],
     timeout: int = 30,
     cancel_event: threading.Event | None = None,
+    on_output=None,
 ) -> CommandResult:
-    """Run WinGet without shell parsing or a visible Windows console."""
+    """Run WinGet without shell parsing or a visible Windows console.
+
+    `on_output(text)` receives the complete stdout read so far, for progress display.
+    """
     binary = shutil.which("winget") if os.name == "nt" else None
     if not binary:
         return CommandResult(
@@ -80,27 +132,40 @@ def _run_winget(
     try:
         process = subprocess.Popen(
             [binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", shell=False,
-            startupinfo=startupinfo, creationflags=creationflags,
+            shell=False, startupinfo=startupinfo, creationflags=creationflags,
         )
-        deadline = time.monotonic() + timeout
-        while True:
-            if cancel_event and cancel_event.is_set():
-                _stop_process(process)
-                return CommandResult(-2, "", "WinGet-Prozess wurde abgebrochen.")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                _stop_process(process)
-                return CommandResult(
-                    1, "", f"WinGet-Aufruf nach {timeout} Sekunden abgebrochen."
-                )
-            try:
-                output, error = process.communicate(timeout=min(0.2, remaining))
-                return CommandResult(process.returncode, output.strip(), error.strip())
-            except subprocess.TimeoutExpired:
-                continue
     except OSError as exc:
         return CommandResult(1, "", f"WinGet-Aufruf fehlgeschlagen: {exc}")
+
+    stdout: list[bytes] = []
+    stderr: list[bytes] = []
+
+    def decoded(chunks: list[bytes]) -> str:
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
+    def report() -> None:
+        if on_output:
+            with contextlib.suppress(Exception):
+                on_output(decoded(stdout))
+
+    readers = [
+        threading.Thread(target=_drain, args=(process.stdout, stdout, report), daemon=True),
+        threading.Thread(target=_drain, args=(process.stderr, stderr), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    deadline = time.monotonic() + timeout
+    while process.poll() is None:
+        if cancel_event and cancel_event.is_set():
+            _stop_process(process)
+            return CommandResult(-2, "", "WinGet-Prozess wurde abgebrochen.")
+        if time.monotonic() >= deadline:
+            _stop_process(process)
+            return CommandResult(1, "", f"WinGet-Aufruf nach {timeout} Sekunden abgebrochen.")
+        time.sleep(0.1)
+    for reader in readers:
+        reader.join(timeout=5)
+    return CommandResult(process.returncode, decoded(stdout).strip(), decoded(stderr).strip())
 
 
 def is_local_id(package_id: str | None) -> bool:
@@ -327,9 +392,10 @@ def run_package_action(
     args: list[str],
     timeout: int = 1800,
     cancel_event: threading.Event | None = None,
+    on_output=None,
 ) -> CommandResult:
     if os.name != "nt":
         return CommandResult(1, "", "Paketaktionen sind nur unter Windows verfügbar.")
     if not args or args[0] not in ACTIONS:
         return CommandResult(1, "", "Unbekannte Aktion.")
-    return _run_winget(args, timeout, cancel_event)
+    return _run_winget(args, timeout, cancel_event, on_output)

@@ -2,6 +2,15 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## Unveröffentlicht
+
+### Hinzugefügt
+- Aktivitätsleiste am unteren Fensterrand, unabhängig von der Scrollposition: laufender Scan bzw. laufende Aktion mit Schritt („Schritt 1 von 4“), Fortschrittsbalken (Download-Prozent aus der WinGet-Ausgabe), letzter WinGet-Statuszeile, Laufzeit und „Abbrechen“. Ergebnisse bleiben stehen, bis sie geschlossen werden. Fortschritt zusätzlich im Fenstertitel und als „Wird deinstalliert …“ direkt an der betroffenen App.
+- Nach einer als erfolgreich gemeldeten Aktion prüft WinCare im anschließenden Scan, ob sie gewirkt hat, und meldet andernfalls „Ohne Wirkung“ statt „abgeschlossen“.
+
+### Behoben
+- MSIX-Frameworks (z. B. `Microsoft.UI.Xaml`, `Microsoft.VCLibs`) wurden als Konflikt gemeldet und zur Deinstallation angeboten, obwohl Windows je Architektur eigene Versionen vorhält und sie selbst verwaltet. Sie gelten jetzt als geschützt.
+
 ## 0.2.0 – 2026-12-20
 
 ### Geändert

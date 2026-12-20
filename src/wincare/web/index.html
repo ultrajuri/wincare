@@ -15,12 +15,7 @@
     <button id="scan-button" class="button button-primary" type="button">⟳ Neu scannen</button>
   </header>
 
-  <section id="status" class="status hidden" role="status" aria-live="polite">
-    <span id="status-spinner" class="spinner hidden" aria-hidden="true"></span>
-    <span id="status-text"></span>
-    <button id="status-cancel" class="link hidden" type="button" title="Beendet den WinGet-Prozess; ein bereits gestarteter Installer kann weiterlaufen.">Abbrechen</button>
-    <button id="status-close" class="status-close" type="button" aria-label="Hinweis schließen">×</button>
-  </section>
+  <section id="activity" class="activity hidden" aria-label="Aktivitäten"><div id="activity-running"></div><div id="activity-results" class="activity-results" role="status" aria-live="polite"></div></section>
 
   <nav class="tiles" aria-label="Filter">
     <button class="tile active" type="button" data-filter="all" aria-pressed="true"><span class="tile-value" id="count-all">–</span><span class="tile-label">Installiert</span></button>

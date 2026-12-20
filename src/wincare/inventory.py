@@ -84,12 +84,18 @@ def apply_updates(
 def scan_inventory(
     timeout: int = 120,
     cancel_event: threading.Event | None = None,
+    progress=None,
 ) -> tuple[CommandResult, list[InstalledApplication]]:
+    """`progress(step, number, total)` is called before each of the three phases."""
+    step = progress or (lambda *_: None)
+    step("Installierte Apps werden gelesen", 1, 3)
     result, winget_apps = list_winget(timeout, cancel_event)
     applications = merge_inventory(winget_apps, scan_registry())
     if result.exit_code != 0:
         return result, applications
+    step("Verfügbare Updates werden geprüft", 2, 3)
     upgrade_result, upgrades = list_upgrades(timeout, cancel_event)
+    step("Angeheftete Pakete werden gelesen", 3, 3)
     _pin_result, pins = list_pins(cancel_event=cancel_event)
     if upgrade_result.exit_code != 0:
         apply_updates(applications, None, pins)

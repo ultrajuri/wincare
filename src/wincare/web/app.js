@@ -5,8 +5,12 @@ const token = params.get("token") || sessionStorage.getItem("wincare-token") || 
 sessionStorage.setItem("wincare-token", token);
 if (params.has("token")) history.replaceState(null, "", "/");
 
-const ui = {apps: [], conflicts: [], tasks: [], lastScan: null, warning: null, filter: "all", query: "", selected: null, seen: new Map(), timer: null, stopped: false};
+const ui = {apps: [], conflicts: [], tasks: [], notices: [], lastScan: null, warning: null, filter: "all", query: "", selected: null, timer: null, stopped: false,
+  seen: new Map(), dismissed: new Set(JSON.parse(sessionStorage.getItem("wincare-dismissed") || "[]"))};
 const LABELS = {upgrade: "Aktualisierung", uninstall: "Deinstallation"};
+const RUNNING_LABELS = {upgrade: "Wird aktualisiert …", uninstall: "Wird deinstalliert …"};
+const RESULTS = {complete: ["ok", "✓"], partial: ["warn", "!"], warning: ["warn", "!"], cancelled: ["info", "–"], failed: ["error", "✕"]};
+const MAX_FINISHED = 2;
 const HINTS = {
   all: "",
   updates: "Updates werden einzeln und erst nach deiner Bestätigung installiert.",
@@ -25,19 +29,117 @@ async function api(path, options = {}) {
   return data;
 }
 
-function showStatus(text, {kind = "info", busy = false, cancellable = false, autoHide = false} = {}) {
-  const box = $("status");
-  box.className = `status status-${kind}`;
-  $("status-text").textContent = text;
-  $("status-spinner").classList.toggle("hidden", !busy);
-  $("status-cancel").classList.toggle("hidden", !cancellable);
-  $("status-close").classList.toggle("hidden", busy);
-  window.clearTimeout(showStatus.hideTimer);
-  if (autoHide) showStatus.hideTimer = window.setTimeout(() => box.classList.add("hidden"), 8000);
+let noticeCounter = 0;
+function notify(text, {kind = "error", sticky = false} = {}) {
+  ui.notices.push({id: `notice-${++noticeCounter}`, kind, text, sticky, at: new Date().toISOString()});
+  renderActivity();
+}
+
+function dismiss(ids) {
+  for (const id of ids) ui.dismissed.add(id);
+  ui.notices = ui.notices.filter(notice => !ui.dismissed.has(notice.id));
+  sessionStorage.setItem("wincare-dismissed", JSON.stringify([...ui.dismissed].slice(-200)));
+  renderActivity();
 }
 
 function runningTask() {
   return ui.tasks.find(task => task.state === "running" || task.state === "cancelling");
+}
+
+function taskTitle(task) {
+  return task.kind === "scan" ? "Scan" : `${LABELS[task.action] || "Aktion"} von ${task.name}`;
+}
+
+function duration(task) {
+  if (!task.started_at) return "";
+  const end = task.finished_at ? new Date(task.finished_at) : new Date();
+  const seconds = Math.max(0, Math.round((end - new Date(task.started_at)) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function clock(iso) {
+  return iso ? new Date(iso).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) : "";
+}
+
+function renderRunning(task) {
+  const cancel = task.state === "running"
+    ? `<button class="button button-small" type="button" data-cancel="${esc(task.id)}" title="Beendet den WinGet-Prozess; ein bereits gestarteter Installer kann weiterlaufen.">Abbrechen</button>` : "";
+  return `<div class="activity-item activity-running">
+      <span class="spinner" aria-hidden="true"></span>
+      <div class="activity-body">
+        <div class="activity-head"><b>${esc(taskTitle(task))}</b><span class="muted small" data-field="elapsed"></span></div>
+        <div class="activity-step"><span data-field="step"></span> <b data-field="percent"></b></div>
+        <progress max="100" aria-label="Fortschritt"></progress>
+        <small class="activity-detail" data-field="detail"></small>
+      </div>
+      ${cancel}
+    </div>`;
+}
+
+// Patch the changing parts in place, so buttons stay clickable during the heartbeat.
+function updateRunning(container, task) {
+  const progress = task.progress || {};
+  const percent = Number.isInteger(progress.percent) ? progress.percent : null;
+  const hint = task.kind === "action" && progress.number === 1 ? "Eine Windows-Rückfrage (UAC) erscheint ggf. in der Taskleiste." : "";
+  const detail = [progress.detail, hint].filter(Boolean).join(" · ");
+  const field = name => container.querySelector(`[data-field="${name}"]`);
+  field("elapsed").textContent = `läuft seit ${duration(task)}`;
+  field("step").textContent = task.state === "cancelling" ? "Abbruch wird angefordert …"
+    : progress.total ? `Schritt ${progress.number} von ${progress.total}: ${progress.step}` : (progress.step || "Wird gestartet");
+  field("percent").textContent = percent === null ? "" : `· ${percent} %`;
+  field("detail").textContent = detail;
+  field("detail").title = detail;
+  const bar = container.querySelector("progress");
+  if (percent === null) bar.removeAttribute("value");
+  else bar.value = percent;
+}
+function renderFinished({id, kind, title, text, meta, sticky}) {
+  const icon = {ok: "✓", warn: "!", info: "i", error: "✕"}[kind] || "i";
+  return `<div class="activity-item activity-${kind}">
+      <span class="activity-icon" aria-hidden="true">${icon}</span>
+      <div class="activity-body">
+        <div class="activity-head"><b>${esc(title)}</b><span class="muted small">${esc(meta)}</span></div>
+        <div class="activity-text" title="${esc(text)}">${esc(text)}</div>
+      </div>
+      ${sticky ? "" : `<button class="activity-close" type="button" data-dismiss="${esc(id)}" aria-label="Meldung schließen">×</button>`}
+    </div>`;
+}
+
+function renderActivity() {
+  const box = $("activity");
+  const running = runningTask();
+  const finished = [
+    ...ui.notices.map(notice => ({id: notice.id, at: notice.at, kind: notice.kind, sticky: notice.sticky, title: notice.kind === "error" ? "Fehler" : "Hinweis", text: notice.text, meta: clock(notice.at)})),
+    ...ui.tasks.filter(task => RESULTS[task.state]).map(task => ({
+      id: task.id, at: task.finished_at || task.started_at, kind: RESULTS[task.state][0], title: taskTitle(task), text: task.message,
+      meta: [clock(task.finished_at), duration(task) && `Dauer ${duration(task)}`].filter(Boolean).join(" · ")
+    }))
+  ].filter(item => !ui.dismissed.has(item.id)).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (ui.warning && !running && !finished.some(item => item.kind === "warn")) {
+    const id = `warning-${ui.lastScan}`;
+    if (!ui.dismissed.has(id)) finished.push({id, kind: "warn", title: "Letzter Scan unvollständig", text: ui.warning, meta: ""});
+  }
+  const shown = finished.slice(0, MAX_FINISHED);
+  const closable = finished.filter(item => !item.sticky).map(item => item.id);
+  const more = finished.length - shown.length;
+  const footer = closable.length > 1 || more > 0
+    ? `<div class="activity-footer">${more > 0 ? `<span class="muted small">+${more} ältere Meldung${more === 1 ? "" : "en"}</span>` : "<span></span>"}<button class="link" type="button" data-dismiss="${esc(closable.join(" "))}">Alle Meldungen schließen</button></div>`
+    : "";
+  const runningKey = running ? `${running.id}:${running.state}` : "";
+  if (runningKey !== ui.runningKey) {
+    $("activity-running").innerHTML = running ? renderRunning(running) : "";
+    ui.runningKey = runningKey;
+  }
+  if (running) updateRunning($("activity-running"), running);
+  const html = shown.map(renderFinished).join("") + footer;
+  if (html !== ui.resultsHtml) {
+    $("activity-results").innerHTML = html;
+    ui.resultsHtml = html;
+  }
+  box.classList.toggle("hidden", !running && !shown.length);
+  document.body.style.setProperty("--dock-height", `${box.classList.contains("hidden") ? 0 : box.offsetHeight}px`);
+  const percent = running && Number.isInteger(running.progress?.percent) ? `${running.progress.percent} % · ` : "";
+  document.title = running ? `⟳ ${percent}${taskTitle(running)} – WinCare` : "WinCare";
 }
 
 function matchesQuery(app) {
@@ -54,8 +156,21 @@ function badges(app) {
   return list.join(" ");
 }
 
+function busyTitle() {
+  const running = runningTask();
+  return running ? ` title="${esc(`Es läuft bereits: ${taskTitle(running)}`)}"` : "";
+}
+
+function runningBadge(app) {
+  const running = runningTask();
+  if (!running || running.kind !== "action" || running.uid !== app.uid) return "";
+  return `<span class="badge badge-running"><span class="spinner spinner-small" aria-hidden="true"></span> ${esc(RUNNING_LABELS[running.action] || "Läuft …")}</span>`;
+}
+
 function rowAction(app, busy) {
-  if (app.can_update) return `<button class="button button-small button-primary" type="button" data-action="upgrade" data-uid="${esc(app.uid)}" ${busy ? "disabled" : ""}>Aktualisieren</button>`;
+  const running = runningBadge(app);
+  if (running) return running;
+  if (app.can_update) return `<button class="button button-small button-primary" type="button" data-action="upgrade" data-uid="${esc(app.uid)}" ${busy ? `disabled${busyTitle()}` : ""}>Aktualisieren</button>`;
   return '<span class="chevron" aria-hidden="true">›</span>';
 }
 
@@ -75,7 +190,8 @@ function memberLine(conflict, app, busy) {
   const keep = conflict.keep === app.uid;
   let action;
   if (keep) action = '<span class="badge badge-ok">Empfohlen: behalten</span>';
-  else if (app.can_uninstall) action = `<button class="button button-small button-danger" type="button" data-action="uninstall" data-uid="${esc(app.uid)}" ${busy ? "disabled" : ""}>Deinstallieren</button>`;
+  else if (runningBadge(app)) action = runningBadge(app);
+  else if (app.can_uninstall) action = `<button class="button button-small button-danger" type="button" data-action="uninstall" data-uid="${esc(app.uid)}" ${busy ? `disabled${busyTitle()}` : ""}>Deinstallieren</button>`;
   else action = `<span class="muted small">${esc(app.uninstall_blocked || "")}</span> <a class="link" href="ms-settings:appsfeatures">Windows-Einstellungen</a>`;
   return `<li data-uid="${esc(app.uid)}" tabindex="0"><span><b>${esc(app.name)}</b><small>${esc(app.installed_version || "Version unbekannt")} · ${esc(app.origin_label)}${app.package_id ? ` · ${esc(app.package_id)}` : ""}</small></span><span class="member-action">${action}</span></li>`;
 }
@@ -137,32 +253,27 @@ function renderDetail() {
       <p class="small">${conflict.keep === app.uid ? "Diese Installation solltest du behalten." : "Diese Installation kannst du entfernen."}</p>`;
   }
   const actions = [];
-  if (app.can_update) actions.push(`<button class="button button-primary" type="button" data-action="upgrade" data-uid="${esc(app.uid)}" ${busy ? "disabled" : ""}>Auf ${esc(app.available_version)} aktualisieren</button>`);
+  const disabled = busy ? `disabled${busyTitle()}` : "";
+  if (runningBadge(app)) actions.push(`<p>${runningBadge(app)}</p>`);
+  if (app.can_update) actions.push(`<button class="button button-primary" type="button" data-action="upgrade" data-uid="${esc(app.uid)}" ${disabled}>Auf ${esc(app.available_version)} aktualisieren</button>`);
   else if (app.update_blocked) actions.push(`<p class="muted small">${esc(app.update_blocked)}</p>`);
-  if (app.can_uninstall) actions.push(`<button class="button button-danger" type="button" data-action="uninstall" data-uid="${esc(app.uid)}" ${busy ? "disabled" : ""}>Deinstallieren</button>`);
+  if (app.can_uninstall) actions.push(`<button class="button button-danger" type="button" data-action="uninstall" data-uid="${esc(app.uid)}" ${disabled}>Deinstallieren</button>`);
   else actions.push(`<p class="muted small">${esc(app.uninstall_blocked || "")}</p><a class="link" href="ms-settings:appsfeatures">Windows-Einstellungen › Apps öffnen</a>`);
   $("detail-actions").innerHTML = actions.join("");
 }
 
 function renderTaskStatus() {
-  const running = runningTask();
   for (const task of ui.tasks) {
     const before = ui.seen.get(task.id);
-    if (before && ["running", "cancelling", "submitted"].includes(before) && !["running", "cancelling"].includes(task.state)) {
-      const kind = task.state === "complete" ? "ok" : task.state === "cancelled" ? "info" : "error";
-      showStatus(task.message, {kind, autoHide: kind === "ok"});
-      if (task.kind === "action" && task.state === "complete" && ui.selected && !byUid(ui.selected)) ui.selected = null;
-    }
+    if (before && ["running", "cancelling", "submitted"].includes(before) && !["running", "cancelling"].includes(task.state)
+        && task.kind === "action" && ui.selected && !byUid(ui.selected)) ui.selected = null;
     ui.seen.set(task.id, task.state);
   }
-  if (running) {
-    const text = running.state === "cancelling" ? "Abbruch wird angefordert …"
-      : running.kind === "scan" ? "Scanne installierte Apps und verfügbare Updates …"
-      : `${LABELS[running.action] || "Aktion"} von ${running.name} läuft … Eine Windows-Rückfrage (UAC) erscheint ggf. in der Taskleiste.`;
-    showStatus(text, {busy: true, cancellable: running.state === "running"});
-  } else if (ui.warning && $("status").classList.contains("hidden")) {
-    showStatus(`Letzter Scan unvollständig: ${ui.warning}`, {kind: "warn"});
-  }
+  const running = runningTask();
+  $("scan-button").disabled = Boolean(running);
+  $("scan-button").textContent = running && running.kind === "scan" ? "⟳ Scan läuft …" : "⟳ Neu scannen";
+  $("scan-button").title = running ? `Es läuft bereits: ${taskTitle(running)}` : "";
+  renderActivity();
 }
 
 function render(data) {
@@ -178,10 +289,10 @@ function render(data) {
   $("count-unmanaged").textContent = scanned ? ui.apps.filter(app => app.origin === "unmanaged").length : "–";
   $("scan-info").textContent = scanned ? `Zuletzt gescannt: ${new Date(ui.lastScan).toLocaleString("de-DE", {dateStyle: "medium", timeStyle: "short"})}` : "Noch nicht gescannt";
   $("version").textContent = `WinCare ${data.version || ""} · lokal, ohne Telemetrie`;
-  $("scan-button").disabled = Boolean(runningTask());
   renderTaskStatus();
   // Re-render only on change, so the heartbeat does not reset focus or hover state.
-  const signature = JSON.stringify([ui.apps, ui.conflicts, Boolean(runningTask())]);
+  const running = runningTask();
+  const signature = JSON.stringify([ui.apps, ui.conflicts, running ? [running.id, running.state] : null]);
   if (signature === ui.signature) return;
   ui.signature = signature;
   renderList();
@@ -196,11 +307,11 @@ async function refresh() {
   } catch (error) {
     if (error instanceof TypeError) {
       ui.stopped = true;
-      showStatus("WinCare wurde beendet. Du kannst dieses Fenster schließen.", {kind: "info"});
+      notify("WinCare wurde beendet. Du kannst dieses Fenster schließen.", {kind: "info", sticky: true});
       document.querySelectorAll("button").forEach(button => { button.disabled = true; });
       return;
     }
-    showStatus(error.message, {kind: "error"});
+    notify(error.message);
   }
   window.clearTimeout(ui.timer);
   ui.timer = window.setTimeout(refresh, runningTask() ? 800 : 15000);
@@ -211,7 +322,7 @@ async function startTask(path, body = {}) {
     const {task_id: taskId} = await api(path, {method: "POST", body: JSON.stringify(body)});
     ui.seen.set(taskId, "submitted");
   } catch (error) {
-    showStatus(error.message, {kind: "error"});
+    notify(error.message);
   }
   await refresh();
 }
@@ -238,11 +349,11 @@ async function showHistory() {
     $("history-list").innerHTML = entries.length ? `<table><thead><tr><th>Zeitpunkt</th><th>Aktion</th><th>Anwendung</th><th>Ergebnis</th></tr></thead><tbody>${entries.map(item => `<tr>
       <td>${esc(new Date(item.requested_at).toLocaleString("de-DE"))}</td><td>${esc(LABELS[item.action] || item.action)}</td>
       <td><b>${esc(item.package_name)}</b><small>${esc(item.package_id)}</small></td>
-      <td><span class="badge ${item.state === "success" ? "badge-ok" : "badge-conflict"}">${esc(item.state === "success" ? "Erfolgreich" : item.state === "cancelled" ? "Abgebrochen" : `Fehler (${item.exit_code})`)}</span><small>${esc(item.message || "")}</small></td>
+      <td><span class="badge ${item.state === "success" ? "badge-ok" : item.state === "unverified" ? "badge-update" : "badge-conflict"}">${esc(item.state === "success" ? "Erfolgreich" : item.state === "unverified" ? "Ohne Wirkung" : item.state === "cancelled" ? "Abgebrochen" : `Fehler (${item.exit_code})`)}</span><small>${esc(item.message || "")}</small></td>
     </tr>`).join("")}</tbody></table>` : '<p class="empty">Noch keine Aktionen ausgeführt.</p>';
     $("history-dialog").showModal();
   } catch (error) {
-    showStatus(error.message, {kind: "error"});
+    notify(error.message);
   }
 }
 
@@ -255,7 +366,7 @@ async function exportCsv() {
     link.click();
     URL.revokeObjectURL(link.href);
   } catch (error) {
-    showStatus(error.message, {kind: "error"});
+    notify(error.message);
   }
 }
 
@@ -272,6 +383,10 @@ function setFilter(filter) {
 }
 
 document.addEventListener("click", event => {
+  const dismissButton = event.target.closest("[data-dismiss]");
+  if (dismissButton) return dismiss(dismissButton.dataset.dismiss.split(" "));
+  const cancelButton = event.target.closest("[data-cancel]");
+  if (cancelButton) return cancelTask(cancelButton.dataset.cancel);
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) {
     const app = byUid(actionButton.dataset.uid);
@@ -298,14 +413,11 @@ document.addEventListener("keydown", event => {
 });
 $("search").addEventListener("input", event => { ui.query = event.target.value.trim().toLocaleLowerCase("de"); renderList(); });
 $("scan-button").addEventListener("click", () => startTask("/api/scan"));
-$("status-close").addEventListener("click", () => $("status").classList.add("hidden"));
-$("status-cancel").addEventListener("click", async () => {
-  const task = runningTask();
-  if (!task) return;
-  try { await api("/api/cancel", {method: "POST", body: JSON.stringify({task_id: task.id})}); }
-  catch (error) { showStatus(error.message, {kind: "error"}); }
+async function cancelTask(taskId) {
+  try { await api("/api/cancel", {method: "POST", body: JSON.stringify({task_id: taskId})}); }
+  catch (error) { notify(error.message); }
   await refresh();
-});
+}
 $("detail-close").addEventListener("click", () => { ui.selected = null; renderList(); renderDetail(); });
 $("history-button").addEventListener("click", showHistory);
 $("export-button").addEventListener("click", exportCsv);
