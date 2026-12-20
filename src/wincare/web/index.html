@@ -9,92 +9,60 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <a class="brand" href="#" data-page="dashboard"><span class="brand-mark">W</span><span>WinCare<small>SOFTWARE MANAGER</small></span></a>
-      <nav aria-label="Hauptnavigation">
-        <button class="nav-link active" data-page="dashboard"><span>⌂</span> Übersicht</button>
-        <button class="nav-link" data-page="apps"><span>▤</span> Anwendungen</button>
-        <button class="nav-link" data-page="updates"><span>↻</span> Updates <b id="nav-update-count" class="nav-count hidden">0</b></button>
-        <button class="nav-link" data-page="unmanaged"><span>◉</span> Nicht verwaltet</button>
-        <button class="nav-link" data-page="cleanup"><span>⌫</span> Deinstallieren</button>
-        <button class="nav-link" data-page="history"><span>◷</span> Verlauf</button>
-        <button class="nav-link" data-page="settings"><span>⚙</span> Einstellungen</button>
-      </nav>
-      <div class="sidebar-bottom">
-        <span class="local-indicator"></span> Lokal auf diesem PC
-        <button id="quit-button" class="quit-button">WinCare beenden</button>
-      </div>
-    </aside>
-    <main class="main">
-      <header class="topbar">
-        <div><span class="eyebrow">WINDOWS SOFTWAREVERWALTUNG</span><h1 id="page-title">Übersicht</h1></div>
-        <div class="topbar-actions">
-          <span id="last-scan" class="last-scan">Noch nicht analysiert</span>
-          <button id="top-scan" class="button button-primary"><span>⌕</span> Jetzt analysieren</button>
-        </div>
-      </header>
-      <section id="status-banner" class="status-banner hidden" role="status" aria-live="polite">
-        <span id="status-message"></span><button id="status-cancel" class="button button-secondary hidden" title="Beendet den WinGet-Prozess; bereits gestartete Installer können weiterlaufen.">Abbruch anfordern</button><button id="status-dismiss" aria-label="Hinweis schließen">×</button>
-      </section>
-      <section id="view-dashboard" class="view">
-        <div class="welcome">
-          <div><p class="eyebrow">DEIN PC, EIN KLARER ÜBERBLICK</p><h2>Alles im Blick.<br><em>Du behältst die Kontrolle.</em></h2>
-            <p>Sieh, was installiert ist und welche Updates bereitstehen. WinCare ändert nichts ohne deine ausdrückliche Zustimmung.</p>
-            <button id="hero-scan" class="button button-light">Inventar analysieren <span>→</span></button>
-          </div>
-          <div class="welcome-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="device"><span>W</span><i></i><i></i><i></i></div><div class="spark spark-one">✦</div><div class="spark spark-two">✦</div></div>
-        </div>
-        <div class="metric-grid">
-          <article class="metric-card"><span class="metric-icon blue">▤</span><span id="metric-apps" class="metric-value">—</span><span class="metric-label">Installierte Anwendungen</span><span class="metric-note">aus den erfassten Quellen</span></article>
-          <article class="metric-card"><span class="metric-icon green">✓</span><span id="metric-managed" class="metric-value">—</span><span class="metric-label">WinGet-Zuordnungen</span><span class="metric-note">genau erkannte Pakete</span></article>
-          <article class="metric-card"><span class="metric-icon amber">↻</span><span id="metric-updates" class="metric-value">—</span><span class="metric-label">Verfügbare Updates</span><span class="metric-note">nach separater Prüfung</span></article>
-        </div>
-        <div class="dashboard-grid">
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">SCHNELLZUGRIFF</p><h3>Was möchtest du tun?</h3></div></div>
-            <button class="action-row" data-page="apps"><span class="action-symbol blue">▤</span><span><b>Installierte Apps ansehen</b><small>Durchsuche und filtere dein Inventar</small></span><span class="arrow">→</span></button>
-            <button class="action-row" data-page="updates"><span class="action-symbol green">↻</span><span><b>Nach Updates suchen</b><small>Nur prüfen — nichts wird automatisch installiert</small></span><span class="arrow">→</span></button>
-          </article>
-          <article class="panel quality-panel"><p class="eyebrow">SCAN-STATUS</p><h3 id="quality-title">Noch kein Scan</h3><p id="quality-copy">Analysiere dein Inventar, um deine Anwendungen hier zu sehen.</p><div class="quality-foot"><span class="local-indicator"></span> Verarbeitung erfolgt lokal</div></article>
-        </div>
-      </section>
-      <section id="view-apps" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">DEIN SOFTWARE-INVENTAR</p><h2>Installierte Anwendungen</h2><p id="apps-subtitle">Führe eine Analyse durch, um Programme zu erfassen.</p></div><button id="apps-scan" class="button button-secondary">Inventar aktualisieren</button></div>
-        <div class="toolbar"><label class="search-box"><span>⌕</span><input id="apps-search" type="search" placeholder="Name oder Hersteller suchen…" aria-label="Anwendungen durchsuchen"></label><select id="apps-source" aria-label="Nach Herkunft filtern"><option value="all">Alle Quellen</option><option value="winget">WinGet zugeordnet</option><option value="unmanaged">Nicht verwaltet</option></select><button id="csv-export" class="button button-secondary">↓ Export CSV</button></div>
-        <div class="table-wrap"><table><thead><tr><th><button data-sort="name">Anwendung ↕</button></th><th><button data-sort="publisher">Hersteller ↕</button></th><th><button data-sort="installed_version">Installierte Version ↕</button></th><th>Verfügbar</th><th>Quelle</th><th>Zuordnung</th><th></th></tr></thead><tbody id="apps-body"></tbody></table><div id="apps-empty" class="empty-state hidden"><span>▤</span><h3 id="apps-empty-title">Noch keine Anwendungen</h3><p id="apps-empty-copy">Starte eine Analyse, damit WinCare dein Inventar einlesen kann.</p><button id="empty-scan" class="button button-primary">Analyse starten</button></div></div>
-        <p id="apps-count" class="table-footer"></p>
-      </section>
-      <section id="view-updates" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">DU ENTSCHEIDEST, WAS SICH ÄNDERT</p><h2>Verfügbare Updates</h2><p>Die Prüfung zeigt Kandidaten; Installationen starten erst nach deiner Bestätigung.</p></div><button id="check-updates" class="button button-primary">↻ Updates prüfen</button></div>
-        <div id="updates-summary" class="notice notice-info">Die Update-Prüfung wurde noch nicht ausgeführt.</div>
-        <div class="selection-bar"><span id="update-selection">0 ausgewählt</span><button id="install-selected" class="button button-primary" disabled>Ausgewählte Updates installieren</button></div>
-        <div class="table-wrap"><table><thead><tr><th><input id="select-all-updates" type="checkbox" aria-label="Alle Updates auswählen"></th><th>Anwendung</th><th>Paket-ID</th><th>Installiert</th><th>Verfügbar</th><th>Pin</th></tr></thead><tbody id="updates-body"></tbody></table><div id="updates-empty" class="empty-state"><span>✓</span><h3>Keine Update-Ergebnisse</h3><p>Prüfe, ob WinGet Updates für deine Pakete anbietet.</p></div></div>
-      </section>
-      <section id="view-unmanaged" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">ZUORDNUNG NICHT BESTÄTIGT</p><h2>Nicht verwaltete Anwendungen</h2><p>Diese Programme sind lokal erfasst, aber nicht zuverlässig einem WinGet-Paket zugeordnet.</p></div></div>
-        <div class="notice notice-warning">Eine fehlende WinGet-Zuordnung bedeutet nicht, dass die App veraltet oder unsicher ist.</div>
-        <div class="table-wrap"><table><thead><tr><th>Anwendung</th><th>Hersteller</th><th>Installierte Version</th><th>Erfasst über</th><th>Status</th><th></th></tr></thead><tbody id="unmanaged-body"></tbody></table><div id="unmanaged-empty" class="empty-state"><span>✓</span><h3>Keine nicht verwalteten Einträge</h3><p>Führe eine Inventaranalyse aus.</p></div></div>
-      </section>
-      <section id="view-cleanup" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">NUR NACH DEINER FREIGABE</p><h2>Deinstallieren</h2><p>Wähle explizit WinGet-zugeordnete Anwendungen aus. Geschützte Komponenten werden blockiert.</p></div></div>
-        <div class="notice notice-warning">Systemkomponenten, Laufzeitbibliotheken und Treiber sind geschützt. WinCare kann unbekannte Abhängigkeiten nicht vollständig erkennen.</div>
-        <div class="selection-bar"><span id="uninstall-selection">0 ausgewählt</span><button id="prepare-uninstall" class="button button-danger" disabled>Deinstallation vorbereiten</button></div>
-        <div class="table-wrap"><table><thead><tr><th></th><th>Anwendung</th><th>Hersteller</th><th>Version</th><th>Schutzstatus</th></tr></thead><tbody id="cleanup-body"></tbody></table><div id="cleanup-empty" class="empty-state"><span>⌫</span><h3>Keine verwalteten Anwendungen</h3><p>Erst scannen; nicht zugeordnete Einträge können hier nicht entfernt werden.</p></div></div>
-      </section>
-      <section id="view-history" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">LOKAL GESPEICHERT</p><h2>Aktionsverlauf</h2><p>Nachvollziehbare Ergebnisse deiner bestätigten Aktionen auf diesem PC.</p></div></div>
-        <div class="table-wrap"><table><thead><tr><th>Zeitpunkt</th><th>Aktion</th><th>Anwendung</th><th>Paket-ID</th><th>Ergebnis</th><th>Details</th></tr></thead><tbody id="history-body"></tbody></table><div id="history-empty" class="empty-state"><span>◷</span><h3>Noch keine Aktionen</h3><p>Scans werden nicht als mutierende Aktion protokolliert.</p></div></div>
-      </section>
-      <section id="view-settings" class="view hidden">
-        <div class="view-intro"><div><p class="eyebrow">LOKAL &amp; PRIVAT</p><h2>Einstellungen</h2><p>WinCare läuft ausschließlich auf diesem PC und verwendet keine Cloud-Anmeldung oder Telemetrie.</p></div></div>
-        <article class="panel"><p class="eyebrow">DIAGNOSE</p><h3>WinGet-Verfügbarkeit</h3><p class="settings-copy">WinGet wird für Scan, Updates und Paketaktionen benötigt. Prozessaufrufe laufen ohne sichtbares Konsolenfenster.</p><button id="diagnose-winget" class="button button-secondary">WinGet jetzt prüfen</button><span id="diagnose-result" class="diagnose-result" role="status"></span></article>
-        <article class="panel settings-panel"><p class="eyebrow">SICHERHEIT</p><h3>Deine Kontrolle</h3><ul><li>Scans ändern keine installierten Programme.</li><li>Updates und Deinstallationen benötigen eine eigene Auswahl und Bestätigung.</li><li>Geschützte Laufzeiten und Systemkomponenten können nicht über die Deinstallationsansicht entfernt werden.</li><li>Alle App-Daten und der Aktionsverlauf verbleiben lokal.</li></ul></article>
-      </section>
-      <footer class="footer"><span>WinCare · Lokal und privat</span><span>Aktionen werden nur nach expliziter Bestätigung ausgeführt.</span></footer>
-    </main>
-  </div>
-  <dialog id="confirm-dialog" class="confirm-dialog"><form method="dialog"><button class="dialog-close" aria-label="Schließen">×</button><p class="eyebrow" id="dialog-eyebrow">BESTÄTIGUNG ERFORDERLICH</p><h2 id="dialog-title">Aktion bestätigen</h2><p id="dialog-copy"></p><ul id="dialog-items"></ul><div class="dialog-warning"><b>Bitte prüfen:</b> WinCare kann Änderungen durch Installer nicht rückgängig machen. Prüfe Paketnamen und Versionswechsel sorgfältig.</div><div class="dialog-actions"><button value="cancel" class="button button-secondary">Abbrechen</button><button id="dialog-confirm" value="confirm" class="button button-danger">Bestätigen</button></div></form></dialog>
-  <dialog id="match-dialog" class="confirm-dialog match-dialog"><form method="dialog"><button class="dialog-close" aria-label="Schließen">×</button><p class="eyebrow">PAKETZUORDNUNG ÜBERPRÜFEN</p><h2 id="match-title">WinGet-Kandidaten suchen</h2><p id="match-description">Prüfe Hersteller und Version sorgfältig. Eine bestätigte Zuordnung ermöglicht Updates und Deinstallationen über diese Paket-ID.</p><div class="match-search"><input id="match-query" type="search" aria-label="WinGet-Pakete suchen"><button id="match-search-button" class="button button-secondary" type="button">Suchen</button></div><div id="match-results" class="match-results"></div><div class="dialog-warning">Nur bestätigen, wenn Produkt, Hersteller und Paket-ID eindeutig übereinstimmen.</div><div class="dialog-actions"><button value="cancel" class="button button-secondary">Abbrechen</button><button id="match-confirm" type="button" class="button button-primary" disabled>Zuordnung bestätigen</button></div></form></dialog>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">W</span><div><b>WinCare</b><small id="scan-info">Noch nicht gescannt</small></div></div>
+    <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="App suchen …" aria-label="Anwendungen durchsuchen" autocomplete="off"></label>
+    <button id="scan-button" class="button button-primary" type="button">⟳ Neu scannen</button>
+  </header>
+
+  <section id="status" class="status hidden" role="status" aria-live="polite">
+    <span id="status-spinner" class="spinner hidden" aria-hidden="true"></span>
+    <span id="status-text"></span>
+    <button id="status-cancel" class="link hidden" type="button" title="Beendet den WinGet-Prozess; ein bereits gestarteter Installer kann weiterlaufen.">Abbrechen</button>
+    <button id="status-close" class="status-close" type="button" aria-label="Hinweis schließen">×</button>
+  </section>
+
+  <nav class="tiles" aria-label="Filter">
+    <button class="tile active" type="button" data-filter="all" aria-pressed="true"><span class="tile-value" id="count-all">–</span><span class="tile-label">Installiert</span></button>
+    <button class="tile tile-update" type="button" data-filter="updates" aria-pressed="false"><span class="tile-value" id="count-updates">–</span><span class="tile-label">Updates verfügbar</span></button>
+    <button class="tile tile-conflict" type="button" data-filter="conflicts" aria-pressed="false"><span class="tile-value" id="count-conflicts">–</span><span class="tile-label">Mögliche Konflikte</span></button>
+    <button class="tile tile-unmanaged" type="button" data-filter="unmanaged" aria-pressed="false"><span class="tile-value" id="count-unmanaged">–</span><span class="tile-label">Ohne WinGet-Verwaltung</span></button>
+  </nav>
+
+  <main class="content">
+    <p id="filter-hint" class="filter-hint"></p>
+    <div id="list" class="list" aria-live="polite"></div>
+  </main>
+
+  <aside id="detail" class="detail hidden" aria-labelledby="detail-name">
+    <button id="detail-close" class="detail-close" type="button" aria-label="Details schließen">×</button>
+    <h2 id="detail-name"></h2>
+    <p id="detail-publisher" class="muted"></p>
+    <dl id="detail-facts" class="facts"></dl>
+    <div id="detail-conflict" class="conflict-box hidden"></div>
+    <div id="detail-actions" class="detail-actions"></div>
+  </aside>
+
+  <footer class="footer">
+    <span id="version">WinCare</span>
+    <span class="footer-links"><button id="history-button" class="link" type="button">Verlauf</button><button id="export-button" class="link" type="button">CSV exportieren</button></span>
+  </footer>
+
+  <dialog id="confirm-dialog" class="dialog">
+    <form method="dialog">
+      <h2 id="confirm-title">Bestätigen</h2>
+      <p id="confirm-text"></p>
+      <p class="dialog-warning">WinCare führt WinGet mit der exakten Paketkennung aus. Installer können Programme schließen, einen Neustart verlangen oder eine Windows-Rückfrage (UAC) anzeigen. Änderungen lassen sich nicht automatisch rückgängig machen.</p>
+      <div class="dialog-actions"><button value="cancel" class="button">Abbrechen</button><button id="confirm-button" value="confirm" class="button button-primary">Bestätigen</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="history-dialog" class="dialog dialog-wide">
+    <form method="dialog">
+      <h2>Verlauf</h2>
+      <div id="history-list" class="history"></div>
+      <div class="dialog-actions"><button value="close" class="button">Schließen</button></div>
+    </form>
+  </dialog>
 </body>
 </html>
