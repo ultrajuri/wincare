@@ -18,11 +18,12 @@ from .manager import WinCareManager
 from .storage import app_data_dir
 
 IDLE_TIMEOUT_SECONDS = 120
-CONTENT_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".svg": "image/svg+xml",
+# Fixed allowlist: URL paths are never turned into file system paths.
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
 CSP = (
     "default-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; "
@@ -112,12 +113,12 @@ def create_server(manager: WinCareManager | None = None):
                 self.send_response(204)
                 self.end_headers()
                 return
-            asset = (web_root / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
-            content_type = CONTENT_TYPES.get(asset.suffix)
-            if web_root not in asset.parents or not asset.is_file() or not content_type:
+            static = STATIC_FILES.get(path)
+            if static is None:
                 self.send_error(404)
                 return
-            self._send(200, asset.read_bytes(), content_type, {
+            filename, content_type = static
+            self._send(200, (web_root / filename).read_bytes(), content_type, {
                 "Content-Security-Policy": CSP,
                 "X-Frame-Options": "DENY",
             })
@@ -233,8 +234,7 @@ def _close_with_window(server, manager, window: subprocess.Popen):
 
 def self_test() -> int:
     """Non-interactive smoke test for packaged builds: assets present, server can bind."""
-    required = ("index.html", "app.js", "styles.css")
-    if any(not (_web_root() / name).is_file() for name in required):
+    if any(not (_web_root() / name).is_file() for name, _type in STATIC_FILES.values()):
         return 2
     server = create_server()
     try:

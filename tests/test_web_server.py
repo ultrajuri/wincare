@@ -53,6 +53,8 @@ def test_local_web_api_requires_token_and_serves_ui(running_server):
         assert "default-src 'self'" in response.headers["Content-Security-Policy"]
     assert status_of(f"{url}/favicon.ico") == 204
     assert status_of(f"{url}/../pyproject.toml") == 404
+    assert status_of(f"{url}/..%5Cpyproject.toml") == 404
+    assert status_of(f"{url}/wincare/web/app.js") == 404
     assert status_of(f"{url}/api/state") == 403
     assert status_of(f"{url}/api/scan", data={}) == 403
     assert status_of(
